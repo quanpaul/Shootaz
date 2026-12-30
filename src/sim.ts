@@ -1,43 +1,63 @@
 // Pure game simulation: no DOM, no rendering. Input goes in, state and events come out.
 // Kept separate so a multiplayer server can run the same code later.
-import { GUN, MOVE, TARGET, TICK } from './config';
-import { BOXES, TARGETS, type Box, type TargetSpawn } from './world';
+import { GUN, MATCH, MOVE, TARGET, TICK, VITALS, type Skill } from './config';
+import { BOXES, SPAWNS, TARGETS, type Box, type TargetSpawn } from './world';
 
 export interface Input {
   forward: number; right: number;
   sprint: boolean; crouch: boolean; crouchPressed: boolean; jumpPressed: boolean;
-  fire: boolean; ads: boolean; reloadPressed: boolean;
+  fire: boolean; ads: boolean; reloadPressed: boolean; shieldPressed: boolean;
 }
+
+export const emptyInput = (): Input => ({ forward: 0, right: 0, sprint: false, crouch: false, crouchPressed: false, jumpPressed: false, fire: false, ads: false, reloadPressed: false, shieldPressed: false });
 
 export interface Target { spawn: TargetSpawn; x: number; y: number; z: number; px: number; hp: number; dead: number; t: number; }
 
-export type Ev =
-  | { type: 'shot'; end: [number, number, number]; hit: 'none' | 'world' | 'body' | 'head' }
-  | { type: 'kill'; head: boolean }
+export type Hit = 'none' | 'world' | 'body' | 'head';
+// `p` is the index of the player who caused the event.
+export type Ev = { p: number } & (
+  | { type: 'shot'; end: [number, number, number]; hit: Hit; victim: number; shielded: boolean }
+  | { type: 'kill'; head: boolean; victim: number }
+  | { type: 'shieldBreak'; victim: number }
   | { type: 'jump' } | { type: 'slide' } | { type: 'mantle' }
-  | { type: 'land'; speed: number } | { type: 'reload' } | { type: 'dry' };
+  | { type: 'land'; speed: number } | { type: 'reload' } | { type: 'dry' }
+  | { type: 'recharge' } | { type: 'denied' } | { type: 'spawn' } | { type: 'win' });
 
 const DEG = Math.PI / 180;
 
-export function createState() {
+function createPlayer(id: number, name: string, x: number, z: number) {
   return {
-    x: 0, y: 0, z: 20, px: 0, py: 0, pz: 20,
+    id, name, x, y: 0, z, px: x, py: 0, pz: z,
     vx: 0, vy: 0, vz: 0,
-    yaw: 0, pitch: 0, recoilPitch: 0, recoilYaw: 0,
+    yaw: Math.atan2(x, z), pitch: 0, recoilPitch: 0, recoilYaw: 0,
     grounded: true, coyote: 0, jumpBuf: 0,
     crouched: false, sliding: false, slideTime: 0, slideCd: 0,
     mantle: 0, mx0: 0, my0: 0, mz0: 0, mx1: 0, my1: 0, mz1: 0,
     sprinting: false, sprintOut: 0,
     ammo: GUN.mag, reloading: 0, cooldown: 0, ads: 0, shotIndex: 0, sinceShot: 1,
-    kills: 0, shots: 0, hits: 0,
-    seed: 12345,
-    targets: TARGETS.map((s): Target => ({ spawn: s, x: s.x, y: s.y, z: s.z, px: s.x, hp: TARGET.health, dead: 0, t: s.x })),
+    health: VITALS.health, shield: VITALS.shield, sinceHurt: 99, recharge: 0, rechargeRate: 0, rechargeCd: 0,
+    dead: 0, lastAttacker: -1,
+    kills: 0, deaths: 0, shots: 0, hits: 0,
+  };
+}
+export type Player = ReturnType<typeof createPlayer>;
+
+const BOT_NAMES = ['Vex', 'Mako', 'Juno', 'Brick', 'Nyx'];
+
+/** bots = 0 gives the target range. */
+export function createState(bots = 0, skill: Skill = 'normal') {
+  const players = [createPlayer(0, 'You', 0, 20)];
+  players[0].yaw = 0;
+  for (let i = 0; i < bots; i++) players.push(createPlayer(i + 1, BOT_NAMES[i], SPAWNS[i][0], SPAWNS[i][1]));
+  return {
+    players, skill, seed: (Math.random() * 1e9) | 0, over: 0, winner: -1,
+    targets: (bots ? [] : TARGETS).map((s): Target => ({ spawn: s, x: s.x, y: s.y, z: s.z, px: s.x, hp: TARGET.health, dead: 0, t: s.x })),
     events: [] as Ev[],
   };
 }
 export type State = ReturnType<typeof createState>;
 
-function rand(s: State) {
+export function rand(s: State) {
   let t = (s.seed += 0x6d2b79f5);
   t = Math.imul(t ^ (t >>> 15), t | 1);
   t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
@@ -52,9 +72,9 @@ function overlaps(x: number, y: number, z: number, h: number): Box | null {
   return null;
 }
 
-const height = (s: State) => (s.crouched ? MOVE.crouchHeight : MOVE.standHeight);
+export const height = (s: Player) => (s.crouched ? MOVE.crouchHeight : MOVE.standHeight);
 
-function moveHorizontal(s: State, axis: 0 | 2, delta: number) {
+function moveHorizontal(s: Player, axis: 0 | 2, delta: number) {
   const nx = s.x + (axis === 0 ? delta : 0), nz = s.z + (axis === 2 ? delta : 0);
   const h = height(s);
   const hit = overlaps(nx, s.y, nz, h);
@@ -67,7 +87,7 @@ function moveHorizontal(s: State, axis: 0 | 2, delta: number) {
   if (axis === 0) { s.x = edge; s.vx = 0; } else { s.z = edge; s.vz = 0; }
 }
 
-function tryMantle(s: State, fx: number, fz: number) {
+function tryMantle(w: State, s: Player, fx: number, fz: number) {
   const ax = s.x + fx * 0.6, az = s.z + fz * 0.6;
   const hit = overlaps(ax, s.y + MOVE.mantleMin, az, MOVE.mantleMax - MOVE.mantleMin);
   if (!hit) return;
@@ -78,10 +98,10 @@ function tryMantle(s: State, fx: number, fz: number) {
   s.mx0 = s.x; s.my0 = s.y; s.mz0 = s.z; s.mx1 = ax; s.my1 = top + 0.01; s.mz1 = az;
   s.sliding = false;
   s.crouched = !!overlaps(ax, top + 0.01, az, MOVE.standHeight);
-  s.events.push({ type: 'mantle' });
+  w.events.push({ p: s.id, type: 'mantle' });
 }
 
-function move(s: State, inp: Input, dt: number) {
+function move(w: State, s: Player, inp: Input, dt: number) {
   const sin = Math.sin(s.yaw), cos = Math.cos(s.yaw);
   // forward is -z when yaw = 0
   let wx = -sin * inp.forward + cos * inp.right;
@@ -113,7 +133,7 @@ function move(s: State, inp: Input, dt: number) {
       s.vx *= boost / speed; s.vz *= boost / speed; speed = boost;
     }
     s.slideCd = MOVE.slideCooldown;
-    s.events.push({ type: 'slide' });
+    w.events.push({ p: s.id, type: 'slide' });
   };
   if (inp.crouchPressed && s.grounded && !s.sliding && speed > MOVE.slideMinSpeed) startSlide();
 
@@ -130,7 +150,7 @@ function move(s: State, inp: Input, dt: number) {
     s.vy = MOVE.jumpVel; s.grounded = false; s.coyote = 0; s.jumpBuf = 0;
     s.sliding = false; // momentum is kept: slide-hop
     if (!inp.crouch) s.crouched = false;
-    s.events.push({ type: 'jump' });
+    w.events.push({ p: s.id, type: 'jump' });
   }
 
   if (s.grounded) {
@@ -174,7 +194,7 @@ function move(s: State, inp: Input, dt: number) {
   if (ny <= 0 || (hit && s.vy <= 0)) {
     s.y = ny <= 0 && !hit ? 0 : hit!.max[1];
     if (!wasGrounded) {
-      s.events.push({ type: 'land', speed: -s.vy });
+      w.events.push({ p: s.id, type: 'land', speed: -s.vy });
       if (inp.crouch && Math.hypot(s.vx, s.vz) > MOVE.slideMinSpeed) { speed = Math.hypot(s.vx, s.vz); startSlide(); }
     }
     s.vy = 0; s.grounded = true;
@@ -182,11 +202,11 @@ function move(s: State, inp: Input, dt: number) {
     s.y = hit.min[1] - height(s) - 1e-4; s.vy = 0;
   } else s.y = ny;
 
-  if (!s.grounded && inp.forward > 0 && s.vy < 3) tryMantle(s, -sin, -cos);
+  if (!s.grounded && inp.forward > 0 && s.vy < 3) tryMantle(w, s, -sin, -cos);
 }
 
 // Ray against an axis-aligned box; returns distance or Infinity.
-function rayBox(o: number[], d: number[], min: number[], max: number[]) {
+export function rayBox(o: number[], d: number[], min: number[], max: number[]) {
   let near = 0, far = Infinity;
   for (let i = 0; i < 3; i++) {
     let a = (min[i] - o[i]) / d[i], b = (max[i] - o[i]) / d[i];
@@ -197,33 +217,54 @@ function rayBox(o: number[], d: number[], min: number[], max: number[]) {
   return near;
 }
 
-export const eyeHeight = (s: State) => height(s) - 0.15;
+export const eyeHeight = (s: Player) => height(s) - 0.15;
 
-function shoot(s: State) {
+function damage(w: State, by: Player, v: Player, amount: number, head: boolean) {
+  v.sinceHurt = 0; v.lastAttacker = by.id;
+  const absorbed = Math.min(v.shield, amount);
+  v.shield -= absorbed;
+  v.health -= amount - absorbed;
+  if (absorbed > 0 && v.shield <= 0) w.events.push({ p: by.id, type: 'shieldBreak', victim: v.id });
+  if (v.health > 0) return;
+  v.health = 0; v.dead = VITALS.respawn; v.deaths++; v.recharge = 0;
+  by.kills++;
+  w.events.push({ p: by.id, type: 'kill', head, victim: v.id });
+  if (by.kills >= MATCH.killsToWin) { w.over = MATCH.restart; w.winner = by.id; w.events.push({ p: by.id, type: 'win' }); }
+}
+
+function shoot(w: State, s: Player) {
   s.ammo--; s.shots++; s.cooldown += GUN.interval;
   const moving = Math.min(1, Math.hypot(s.vx, s.vz) / MOVE.walk);
   const hip = GUN.hipSpread + moving * GUN.moveSpread + (s.grounded ? 0 : GUN.airSpread);
   const spread = (GUN.adsSpread + (hip - GUN.adsSpread) * (1 - s.ads)) * DEG;
-  const a = rand(s) * Math.PI * 2, r = Math.sqrt(rand(s)) * spread;
+  const a = rand(w) * Math.PI * 2, r = Math.sqrt(rand(w)) * spread;
   const yaw = s.yaw + s.recoilYaw + Math.cos(a) * r, pitch = s.pitch + s.recoilPitch + Math.sin(a) * r;
   const o = [s.x, s.y + eyeHeight(s), s.z];
   const d = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
 
-  let best = 200, hit: 'none' | 'world' | 'body' | 'head' = 'none', victim: Target | null = null;
+  let best = 200, hit: Hit = 'none', target: Target | null = null, enemy: Player | null = null;
   if (d[1] < 0 && -o[1] / d[1] < best) { best = -o[1] / d[1]; hit = 'world'; }
   for (const b of BOXES) { const t = rayBox(o, d, b.min, b.max); if (t < best) { best = t; hit = 'world'; } }
-  for (const t of s.targets) {
-    if (t.dead > 0) continue;
-    const head = rayBox(o, d, [t.x - 0.18, t.y + 1.45, t.z - 0.18], [t.x + 0.18, t.y + 1.82, t.z + 0.18]);
-    const body = rayBox(o, d, [t.x - 0.33, t.y, t.z - 0.22], [t.x + 0.33, t.y + 1.45, t.z + 0.22]);
-    if (head < best) { best = head; hit = 'head'; victim = t; }
-    if (body < best) { best = body; hit = 'body'; victim = t; }
-  }
-  s.events.push({ type: 'shot', end: [o[0] + d[0] * best, o[1] + d[1] * best, o[2] + d[2] * best], hit });
-  if (victim) {
+  // returns true if this body is now the closest thing hit
+  const test = (x: number, y: number, z: number, h: number) => {
+    const neck = y + h - 0.35;
+    const head = rayBox(o, d, [x - 0.18, neck, z - 0.18], [x + 0.18, y + h + 0.02, z + 0.18]);
+    const body = rayBox(o, d, [x - 0.33, y, z - 0.25], [x + 0.33, neck, z + 0.25]);
+    if (Math.min(head, body) >= best) return false;
+    best = Math.min(head, body); hit = head < body ? 'head' : 'body';
+    return true;
+  };
+  for (const t of w.targets) if (t.dead <= 0 && test(t.x, t.y, t.z, 1.8)) { target = t; enemy = null; }
+  for (const p of w.players) if (p !== s && p.dead <= 0 && test(p.x, p.y, p.z, height(p))) { enemy = p; target = null; }
+
+  const h = hit as Hit;
+  w.events.push({ p: s.id, type: 'shot', end: [o[0] + d[0] * best, o[1] + d[1] * best, o[2] + d[2] * best], hit: h, victim: enemy ? enemy.id : -1, shielded: !!enemy && enemy.shield > 0 });
+  const amount = h === 'head' ? GUN.head : GUN.body;
+  if (enemy) { s.hits++; damage(w, s, enemy, amount, h === 'head'); }
+  if (target) {
     s.hits++;
-    victim.hp -= hit === 'head' ? GUN.head : GUN.body;
-    if (victim.hp <= 0) { victim.dead = TARGET.respawn; s.kills++; s.events.push({ type: 'kill', head: hit === 'head' }); }
+    target.hp -= amount;
+    if (target.hp <= 0) { target.dead = TARGET.respawn; s.kills++; w.events.push({ p: s.id, type: 'kill', head: h === 'head', victim: -1 }); }
   }
 
   const scale = 1 - (1 - GUN.adsKickScale) * s.ads;
@@ -232,7 +273,7 @@ function shoot(s: State) {
   s.shotIndex++; s.sinceShot = 0;
 }
 
-function weapon(s: State, inp: Input, dt: number) {
+function weapon(w: State, s: Player, inp: Input, dt: number) {
   s.sprintOut = s.sprinting && s.ads < 0.5 ? GUN.sprintToFire : Math.max(0, s.sprintOut - dt);
   const adsTarget = inp.ads && s.reloading <= 0 && s.mantle <= 0 ? 1 : 0;
   s.ads += Math.sign(adsTarget - s.ads) * Math.min(Math.abs(adsTarget - s.ads), dt / GUN.adsTime);
@@ -243,12 +284,12 @@ function weapon(s: State, inp: Input, dt: number) {
     s.reloading -= dt;
     if (s.reloading <= 0) s.ammo = GUN.mag;
   } else if ((inp.reloadPressed && s.ammo < GUN.mag) || (s.ammo === 0 && s.sinceShot > 0.15)) {
-    s.reloading = GUN.reload; s.events.push({ type: 'reload' });
+    s.reloading = GUN.reload; w.events.push({ p: s.id, type: 'reload' });
   }
 
   if (inp.fire && s.cooldown <= 0 && s.sprintOut <= 0 && s.mantle <= 0 && s.reloading <= 0) {
-    if (s.ammo > 0) shoot(s);
-    else { s.events.push({ type: 'dry' }); s.cooldown = 0.2; }
+    if (s.ammo > 0) shoot(w, s);
+    else { w.events.push({ p: s.id, type: 'dry' }); s.cooldown = 0.2; }
   }
 
   if (s.sinceShot > GUN.interval * 1.6) {
@@ -259,7 +300,7 @@ function weapon(s: State, inp: Input, dt: number) {
 }
 
 /** Mouse look. Pulling against recoil consumes it, so the view never over-corrects on recovery. */
-export function look(s: State, dYaw: number, dPitch: number) {
+export function look(s: Player, dYaw: number, dPitch: number) {
   if (dPitch < 0 && s.recoilPitch > 0) {
     const take = Math.min(s.recoilPitch, -dPitch);
     s.recoilPitch -= take; s.pitch += take; // aim is unchanged, the kick just stops being recoverable
@@ -268,11 +309,53 @@ export function look(s: State, dYaw: number, dPitch: number) {
   s.pitch = Math.max(-1.54, Math.min(1.54, s.pitch + dPitch));
 }
 
-export function step(s: State, inp: Input) {
-  s.px = s.x; s.py = s.y; s.pz = s.z;
-  move(s, inp, TICK);
-  weapon(s, inp, TICK);
-  for (const t of s.targets) {
+function vitals(w: State, s: Player, inp: Input, dt: number) {
+  s.sinceHurt += dt;
+  s.rechargeCd = Math.max(0, s.rechargeCd - dt);
+  if (inp.shieldPressed) {
+    const missing = VITALS.health + VITALS.shield - s.health - s.shield;
+    if (s.rechargeCd > 0 || missing <= 0) w.events.push({ p: s.id, type: 'denied' });
+    else {
+      s.recharge = VITALS.rechargeTime; s.rechargeRate = missing / VITALS.rechargeTime; s.rechargeCd = VITALS.rechargeCooldown;
+      w.events.push({ p: s.id, type: 'recharge' });
+    }
+  }
+  if (s.recharge > 0) {
+    s.recharge -= dt;
+    const gain = s.rechargeRate * dt, toHealth = Math.min(gain, VITALS.health - s.health);
+    s.health += toHealth;
+    s.shield = Math.min(VITALS.shield, s.shield + gain - toHealth);
+  }
+  if (s.sinceHurt > VITALS.regenDelay) s.health = Math.min(VITALS.health, s.health + VITALS.regenRate * dt);
+}
+
+function respawn(w: State, s: Player) {
+  // pick the spawn point farthest from anyone alive
+  let best = SPAWNS[0], bestD = -1;
+  for (const sp of SPAWNS) {
+    let near = 1e9;
+    for (const p of w.players) if (p !== s && p.dead <= 0) near = Math.min(near, Math.hypot(p.x - sp[0], p.z - sp[1]));
+    near *= 0.8 + rand(w) * 0.4;
+    if (near > bestD) { bestD = near; best = sp; }
+  }
+  const fresh = createPlayer(s.id, s.name, best[0], best[1]);
+  Object.assign(s, fresh, { kills: s.kills, deaths: s.deaths, shots: s.shots, hits: s.hits });
+  w.events.push({ p: s.id, type: 'spawn' });
+}
+
+/** One input per player, in the same order as w.players. */
+export function step(w: State, inputs: Input[]) {
+  if (w.over > 0) w.over -= TICK;
+  for (const s of w.players) {
+    s.px = s.x; s.py = s.y; s.pz = s.z;
+    if (w.over > 0) continue;
+    if (s.dead > 0) { s.dead -= TICK; if (s.dead <= 0) respawn(w, s); continue; }
+    const inp = inputs[s.id];
+    move(w, s, inp, TICK);
+    weapon(w, s, inp, TICK);
+    vitals(w, s, inp, TICK);
+  }
+  for (const t of w.targets) {
     t.px = t.x;
     if (t.dead > 0) { t.dead -= TICK; if (t.dead <= 0) { t.dead = 0; t.hp = TARGET.health; } continue; }
     if (t.spawn.strafe) {

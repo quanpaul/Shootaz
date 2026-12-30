@@ -25,3 +25,18 @@ export const GUN = {
 };
 
 export const TARGET = { health: 100, respawn: 1.5 };
+
+export const VITALS = {
+  health: 100, shield: 50,
+  regenDelay: 5, regenRate: 35,           // health returns by itself
+  rechargeTime: 4, rechargeCooldown: 10,  // shield button: fills health and shield
+  respawn: 2.5,
+};
+export const MATCH = { killsToWin: 20, restart: 7 };
+
+export const SKILL = {
+  easy:   { reaction: 0.6,  error: 5.5, turn: 3.2, strafe: 0.3,  head: 0,    jump: 0,   recoil: 0.3,  burst: 0.35, shield: 45 },
+  normal: { reaction: 0.34, error: 2.8, turn: 6,   strafe: 0.75, head: 0.12, jump: 0.1, recoil: 0.7,  burst: 0.6,  shield: 75 },
+  hard:   { reaction: 0.2,  error: 1.3, turn: 11,  strafe: 1,    head: 0.3,  jump: 0.3, recoil: 0.95, burst: 1.1,  shield: 95 },
+};
+export type Skill = keyof typeof SKILL;

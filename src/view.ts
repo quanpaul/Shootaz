@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BOXES } from './world';
-import type { State } from './sim';
+import { height, type State } from './sim';
 
 function gridTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -77,6 +77,36 @@ export function createView(canvas: HTMLCanvasElement) {
     });
   };
 
+  const botColors = [0x3f7fe0, 0x8b4fd6, 0x2fa56a, 0xd9588f, 0x2bb3c4];
+  const dark2 = lambert(0x22252b), shieldFlash = new THREE.MeshBasicMaterial({ color: 0x7fe4ff }), hurtFlash = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const actors: { g: THREE.Group; body: THREE.Mesh; head: THREE.Mesh; mat: THREE.Material; flash: number }[] = [];
+  function syncPlayers(s: State, alpha: number, dt: number) {
+    for (let i = 1; i < Math.max(s.players.length, actors.length + 1); i++) {
+      let a = actors[i - 1];
+      const p = s.players[i];
+      if (!p) { if (a) a.g.visible = false; continue; }
+      if (!a) {
+        const mat = lambert(botColors[i - 1]);
+        const g = new THREE.Group(); g.rotation.order = 'YXZ';
+        const body = new THREE.Mesh(bodyGeo, mat), head = new THREE.Mesh(headGeo, headMat);
+        g.add(body, head, mesh(0.09, 0.11, 0.7, dark2, 0.27, 1.15, -0.4)); scene.add(g);
+        a = actors[i - 1] = { g, body, head, mat, flash: 0 };
+      }
+      const h = height(p), k = (h - 0.35) / 1.45;
+      a.body.scale.y = k; a.body.position.y = 0.725 * k; a.head.position.y = h - 0.165;
+      a.g.children[2].position.y = h - 0.65;
+      a.g.position.set(p.px + (p.x - p.px) * alpha, p.py + (p.y - p.py) * alpha, p.pz + (p.z - p.pz) * alpha);
+      a.g.rotation.set(p.dead > 0 ? Math.min(1.5, (2.5 - p.dead) * 6) : 0, p.yaw, 0);
+      a.g.visible = p.dead <= 0 || p.dead > 1.4;
+      a.flash -= dt;
+      if (a.flash <= 0) a.body.material = a.mat;
+    }
+  }
+  function flashActor(id: number, shielded: boolean) {
+    const a = actors[id - 1];
+    if (a) { a.body.material = shielded ? shieldFlash : hurtFlash; a.flash = 0.06; }
+  }
+
   // Viewmodel: separate scene with its own FOV so the gun never clips into walls.
   const vmScene = new THREE.Scene();
   vmScene.add(...lights());
@@ -115,9 +145,13 @@ export function createView(canvas: HTMLCanvasElement) {
   let ti = 0, si = 0, flashT = 0, kick = 0;
   const muzzle = new THREE.Vector3();
 
-  function shot(end: [number, number, number], hit: string, ads: number) {
-    camera.updateMatrixWorld();
-    muzzle.set(0.14 * (1 - ads), -0.11, -0.8).applyMatrix4(camera.matrixWorld);
+  let side = 1;
+  function shot(end: [number, number, number], hit: string, ads: number, from?: [number, number, number]) {
+    if (from) muzzle.set(...from);
+    else {
+      camera.updateMatrixWorld();
+      muzzle.set(0.14 * (1 - ads) * side, -0.11, -0.8).applyMatrix4(camera.matrixWorld);
+    }
     const t = tracers[ti++ % tracers.length];
     const p = t.line.geometry.attributes.position as THREE.BufferAttribute;
     p.setXYZ(0, muzzle.x, muzzle.y, muzzle.z); p.setXYZ(1, end[0], end[1], end[2]); p.needsUpdate = true;
@@ -127,8 +161,7 @@ export function createView(canvas: HTMLCanvasElement) {
       sp.m.position.set(...end); sp.m.material = hit === 'world' ? sparkWorld : sparkFlesh;
       sp.m.visible = true; sp.life = 0.12;
     }
-    flashT = 0.035; kick = Math.min(1, kick + 0.6);
-    flash.rotation.z = Math.random() * 6;
+    if (!from) { flashT = 0.035; kick = Math.min(1, kick + 0.6); flash.rotation.z = Math.random() * 6; }
   }
 
   let bobT = 0, swayX = 0, swayY = 0, landDip = 0, roll = 0, fovKick = 0, eye = 1.65;
@@ -140,7 +173,9 @@ export function createView(canvas: HTMLCanvasElement) {
     camera.updateProjectionMatrix(); vmCam.updateProjectionMatrix();
   }
 
-  function frame(s: State, alpha: number, dt: number, hfov: number, eyeTarget: number, mouseDX: number, mouseDY: number) {
+  function frame(w: State, alpha: number, dt: number, hfov: number, eyeTarget: number, mouseDX: number, mouseDY: number, shoulder: number, lookYaw: number, lookPitch: number) {
+    const s = w.players[0];
+    side += (shoulder - side) * (1 - Math.exp(-16 * dt));
     const speed = Math.hypot(s.vx, s.vz);
     const ease = (k: number) => 1 - Math.exp(-k * dt);
     eye += (eyeTarget - eye) * ease(18);
@@ -151,7 +186,7 @@ export function createView(canvas: HTMLCanvasElement) {
     const bobAmt = s.grounded && !s.sliding ? Math.min(1, speed / 7) * (1 - s.ads * 0.9) : 0;
 
     camera.position.set(s.px + (s.x - s.px) * alpha, s.py + (s.y - s.py) * alpha + eye - landDip, s.pz + (s.z - s.pz) * alpha);
-    camera.rotation.set(s.pitch + s.recoilPitch, s.yaw + s.recoilYaw, roll);
+    camera.rotation.set(Math.max(-1.54, Math.min(1.54, s.pitch + s.recoilPitch + lookPitch)), s.yaw + s.recoilYaw + lookYaw, roll + (s.dead > 0 ? 0.35 : 0));
     const zoom = 1 - 0.25 * s.ads;
     const h = (hfov + fovKick * (1 - s.ads)) * Math.PI / 180;
     // FOV is defined horizontally at 16:9, so wider screens see a bit more to the sides.
@@ -168,16 +203,19 @@ export function createView(canvas: HTMLCanvasElement) {
     gun.userData.lower = (gun.userData.lower ?? 0) + (lower - (gun.userData.lower ?? 0)) * ease(16);
     const l = gun.userData.lower as number;
     gun.position.set(
-      0.16 * (1 - a) + Math.cos(bobT) * 0.012 * bobAmt + swayX * (1 - a * 0.8) - l * 0.05,
+      0.16 * (1 - a) * side + Math.cos(bobT) * 0.012 * bobAmt + swayX * (1 - a * 0.8) - l * 0.05 * side,
       -0.15 * (1 - a) - 0.054 * a + Math.abs(Math.sin(bobT)) * 0.012 * bobAmt + swayY * (1 - a * 0.8) - reload * 0.13 - l * 0.05 - landDip * 0.15,
       -0.44 - 0.04 * a + kick * 0.05,
     );
-    gun.rotation.set(kick * 0.06 * (1 - a * 0.7) - reload * 0.5 - l * 0.25, l * 0.7 + swayX * 0.5, reload * 0.6 + (s.sliding ? 0.2 * (1 - a) : 0));
+    gun.rotation.set(kick * 0.06 * (1 - a * 0.7) - reload * 0.5 - l * 0.25, l * 0.7 * side + swayX * 0.5, reload * 0.6 + (s.sliding ? 0.2 * (1 - a) : 0));
     flashT -= dt; flash.visible = flashT > 0; flash.scale.setScalar(1 - a * 0.5);
 
     for (const t of tracers) if (t.line.visible) { t.life -= dt; t.line.visible = t.life > 0; }
     for (const p of sparks) if (p.m.visible) { p.life -= dt; p.m.scale.setScalar(Math.max(0.1, p.life / 0.12) * 1.6); p.m.visible = p.life > 0; }
-    syncTargets(s, alpha);
+    syncTargets(w, alpha);
+    syncPlayers(w, alpha, dt);
+    // head look: the gun stays where the body is facing
+    gun.visible = s.dead <= 0 && Math.abs(lookYaw) < 0.5 && Math.abs(lookPitch) < 0.4;
 
     renderer.info.autoReset = false; renderer.info.reset();
     renderer.clear();
@@ -186,5 +224,5 @@ export function createView(canvas: HTMLCanvasElement) {
     renderer.render(vmScene, vmCam);
   }
 
-  return { frame, shot, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
+  return { frame, shot, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
 }

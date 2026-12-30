@@ -1,37 +1,96 @@
-import { GUN, TICK } from './config';
-import { createState, step, look, eyeHeight, type Input } from './sim';
+import { GUN, MATCH, TICK, VITALS, type Skill } from './config';
+import { createState, step, look, eyeHeight, emptyInput, type State, type Ev } from './sim';
+import { createBot, updateBot, type Bot } from './bots';
 import { createView } from './view';
 import { initAudio, setVolume, sfx } from './audio';
 
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const canvas = $<HTMLCanvasElement>('game');
-const state = createState();
+let world: State;
+let bots: Bot[] = [];
 const view = createView(canvas);
 
 const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, scale: 1, vol: 0.6 };
+Object.assign(settings, { hitSound: 1, headSound: 1 });
+const choices: Record<string, string> = { mode: 'match', skill: 'normal', bots: '4' };
+try { Object.assign(choices, JSON.parse(localStorage.getItem('shootaz-match') ?? '{}')); } catch { /* storage unavailable */ }
 try { Object.assign(settings, JSON.parse(localStorage.getItem('shootaz') ?? '{}')); } catch { /* storage unavailable */ }
 for (const key of Object.keys(settings)) {
-  const el = $<HTMLInputElement>(key); if (!el) continue;
+  const el = $<HTMLInputElement>(key); if (el?.type !== 'range') continue;
   const out = el.nextElementSibling as HTMLElement;
   el.value = String(settings[key]); out.textContent = el.value;
   el.oninput = () => {
     settings[key] = +el.value; out.textContent = el.value;
     if (key === 'scale') view.resize(settings.scale);
     if (key === 'vol') setVolume(settings.vol);
-    try { localStorage.setItem('shootaz', JSON.stringify(settings)); } catch { /* ignore */ }
+    save();
   };
 }
+const save = () => {
+  try {
+    localStorage.setItem('shootaz', JSON.stringify(settings));
+    localStorage.setItem('shootaz-match', JSON.stringify(choices));
+    localStorage.setItem('shootaz-binds', JSON.stringify(binds));
+  } catch { /* ignore */ }
+};
+function newGame() {
+  const n = choices.mode === 'range' ? 0 : +choices.bots;
+  world = createState(n, choices.skill as Skill);
+  bots = Array.from({ length: n }, (_, i) => createBot(i + 1));
+  (window as any).__game = { world, step, updateBot, bots };
+}
+for (const key of Object.keys(choices)) {
+  const el = $<HTMLSelectElement>(key);
+  el.value = choices[key];
+  el.onchange = () => { choices[key] = el.value; save(); newGame(); $('play').textContent = 'CLICK TO PLAY'; };
+}
+for (const key of ['hitSound', 'headSound']) {
+  const el = $<HTMLSelectElement>(key);
+  el.value = String(settings[key]);
+  el.onchange = () => {
+    settings[key] = +el.value; save(); initAudio(settings.vol);
+    key === 'hitSound' ? sfx.hit(settings[key]) : sfx.head(settings[key]); // preview
+  };
+}
+
+// ---- key bindings ----
+const ACTIONS = { forward: 'Forward', back: 'Back', left: 'Left', right: 'Right', jump: 'Jump / mantle', sprint: 'Sprint', crouch: 'Crouch / slide', reload: 'Reload', shield: 'Shield recharge', shoulder: 'Swap shoulder', freelook: 'Head look (hold)' };
+type Action = keyof typeof ACTIONS;
+const DEFAULTS: Record<Action, string[]> = { forward: ['KeyW'], back: ['KeyS'], left: ['KeyA'], right: ['KeyD'], jump: ['Space'], sprint: ['ShiftLeft', 'ShiftRight'], crouch: ['KeyC', 'ControlLeft'], reload: ['KeyR'], shield: ['KeyF'], shoulder: ['KeyX'], freelook: ['AltLeft'] };
+const binds = structuredClone(DEFAULTS);
+try { Object.assign(binds, JSON.parse(localStorage.getItem('shootaz-binds') ?? '{}')); } catch { /* storage unavailable */ }
+let rebinding: Action | null = null;
+const keyName = (c: string) => c.replace(/^Key|^Digit/, '');
+function drawBinds() {
+  const root = $('binds'); root.textContent = '';
+  for (const a of Object.keys(ACTIONS) as Action[]) {
+    const row = document.createElement('label'), b = document.createElement('button');
+    row.textContent = ACTIONS[a];
+    b.textContent = rebinding === a ? 'press a key…' : binds[a].map(keyName).join(' / ');
+    b.onclick = e => { e.preventDefault(); rebinding = a; drawBinds(); };
+    row.append(b); root.append(row);
+  }
+}
+$('reset').onclick = () => { Object.assign(binds, structuredClone(DEFAULTS)); save(); drawBinds(); };
+drawBinds();
+$('full').onclick = () => {
+  if (document.fullscreenElement) { document.exitFullscreen(); return; }
+  document.documentElement.requestFullscreen?.().then(() => (navigator as any).keyboard?.lock?.()).catch(() => {});
+};
+newGame();
 view.resize(settings.scale);
 addEventListener('resize', () => view.resize(settings.scale));
 
 let playing = false;
 const keys = new Set<string>();
 const mouse = [false, false, false];
-let jumpQ = false, crouchQ = false, reloadQ = false, fireQ = false;
+const queued = new Set<Action>(); // presses that must survive until the next sim tick
+let fireQ = false, shoulder = 1, lookYaw = 0, lookPitch = 0;
 let dx = 0, dy = 0, frameDX = 0, frameDY = 0;
 
 $('play').onclick = async () => {
   initAudio(settings.vol);
+  rebinding = null; drawBinds();
   try { await (canvas as any).requestPointerLock({ unadjustedMovement: true }); }
   catch { canvas.requestPointerLock(); }
 };
@@ -46,53 +105,67 @@ addEventListener('mousedown', e => { if (!playing) return; mouse[e.button] = tru
 addEventListener('mouseup', e => { mouse[e.button] = false; });
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('keydown', e => {
+  if (rebinding) {
+    e.preventDefault();
+    if (e.code !== 'Escape') {
+      for (const a of Object.keys(binds) as Action[]) binds[a] = binds[a].filter(c => c !== e.code);
+      binds[rebinding] = [e.code];
+      save();
+    }
+    rebinding = null; drawBinds(); return;
+  }
   if (!playing) return;
   e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
-  if (e.code === 'Space') jumpQ = true;
-  if (e.code === 'KeyC' || e.code === 'ControlLeft') crouchQ = true;
-  if (e.code === 'KeyR') reloadQ = true;
-  if (e.code === 'KeyF') {
-    // Fullscreen + keyboard lock stops Ctrl+W closing the tab (Chrome/Edge).
-    document.documentElement.requestFullscreen?.().then(() => (navigator as any).keyboard?.lock?.()).catch(() => {});
+  for (const a of Object.keys(binds) as Action[]) if (binds[a].includes(e.code)) {
+    queued.add(a);
+    if (a === 'shoulder') shoulder = -shoulder;
   }
 });
-addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('keyup', e => { if (playing) e.preventDefault(); keys.delete(e.code); });
 addEventListener('beforeunload', e => { if (playing) e.preventDefault(); });
 
-const input: Input = { forward: 0, right: 0, sprint: false, crouch: false, crouchPressed: false, jumpPressed: false, fire: false, ads: false, reloadPressed: false };
+const input = emptyInput();
+const held = (a: Action) => binds[a].some(c => keys.has(c));
 function readInput() {
-  const k = (c: string) => (keys.has(c) ? 1 : 0);
-  input.forward = k('KeyW') - k('KeyS');
-  input.right = k('KeyD') - k('KeyA');
-  input.sprint = !!(k('ShiftLeft') || k('ShiftRight'));
-  input.crouch = !!(k('KeyC') || k('ControlLeft'));
-  input.crouchPressed = crouchQ; input.jumpPressed = jumpQ; input.reloadPressed = reloadQ;
-  input.fire = mouse[0] || fireQ; input.ads = mouse[2];
+  input.forward = +held('forward') - +held('back');
+  input.right = +held('right') - +held('left');
+  input.sprint = held('sprint');
+  input.crouch = held('crouch');
+  input.crouchPressed = queued.has('crouch'); input.jumpPressed = queued.has('jump');
+  input.reloadPressed = queued.has('reload'); input.shieldPressed = queued.has('shield');
+  input.fire = (mouse[0] || fireQ) && !held('freelook'); input.ads = mouse[2];
 }
 
-let hitT = 0, feedT = 0, stepDist = 0;
-function handleEvents() {
-  for (const e of state.events) {
-    switch (e.type) {
-      case 'shot':
-        sfx.shot(); view.shot(e.end, e.hit, state.ads);
-        if (e.hit === 'body' || e.hit === 'head') {
-          hitT = 0.12; $('hitm').style.color = e.hit === 'head' ? '#ffd257' : '#fff';
-          e.hit === 'head' ? sfx.head() : sfx.hit();
-        }
-        break;
-      case 'kill': sfx.kill(); feedT = 0.8; hitT = 0.25; $('hitm').style.color = '#ff4b3e'; $('feed').textContent = e.head ? 'HEADSHOT' : 'DOWN'; break;
-      case 'land': sfx.land(e.speed); view.land(e.speed); break;
-      case 'jump': sfx.jump(); break;
-      case 'slide': sfx.slide(); break;
-      case 'mantle': sfx.mantle(); break;
-      case 'reload': sfx.reload(); break;
-      case 'dry': sfx.dry(); break;
+let hitT = 0, feedT = 0, hurtT = 0, stepDist = 0, attacker = -1;
+const feed = (text: string, time = 1) => { feedT = time; $('feed').textContent = text; };
+function handleEvent(e: Ev) {
+  const me = world.players[0], who = world.players[e.p], mine = e.p === 0;
+  if (e.type === 'shot') {
+    if (mine) {
+      sfx.shot(); view.shot(e.end, e.hit, me.ads);
+      if (e.hit === 'body' || e.hit === 'head') {
+        hitT = 0.12; $('hitm').style.color = e.hit === 'head' ? '#ffd257' : e.shielded ? '#6fd8ff' : '#fff';
+        e.hit === 'head' ? sfx.head(settings.headSound) : sfx.hit(settings.hitSound);
+      }
+    } else {
+      sfx.enemyShot(Math.hypot(who.x - me.x, who.z - me.z));
+      view.shot(e.end, e.hit, 0, [who.x - Math.sin(who.yaw) * 0.7, who.y + eyeHeight(who) - 0.3, who.z - Math.cos(who.yaw) * 0.7]);
+      if (e.victim === 0) { hurtT = 0.5; attacker = e.p; sfx.hurt(e.shielded); }
     }
+    if (e.victim > 0) view.flashActor(e.victim, e.shielded);
+  } else if (e.type === 'kill') {
+    if (mine) {
+      sfx.kill(); hitT = 0.25; $('hitm').style.color = '#ff4b3e';
+      feed((e.head ? 'HEADSHOT' : 'DOWN') + (e.victim >= 0 ? '  ' + world.players[e.victim].name : ''));
+    } else if (e.victim === 0) feed(`${who.name} took you down`, 2.4);
+  } else if (e.type === 'shieldBreak') { if (mine || e.victim === 0) sfx.shieldBreak(); }
+  else if (mine) {
+    if (e.type === 'land') { sfx.land(e.speed); view.land(e.speed); }
+    else if (e.type === 'spawn') { hurtT = 0; lookYaw = lookPitch = 0; }
+    else if (e.type !== 'win') sfx[e.type]();
   }
-  state.events.length = 0;
 }
 
 const graph = $<HTMLCanvasElement>('graph').getContext('2d')!;
@@ -123,46 +196,75 @@ function loop(now: number) {
   perf(ms);
 
   // Mouse look is applied every rendered frame, not on the sim tick, for the lowest latency.
-  const zoomSens = 1 - state.ads * (1 - 0.75 * settings.adsSens);
+  const me = world.players[0];
+  const zoomSens = 1 - me.ads * (1 - 0.75 * settings.adsSens);
   const sens = settings.sens * 0.022 * Math.PI / 180 * zoomSens;
-  look(state, -dx * sens, -dy * sens);
+  if (playing && held('freelook')) {
+    lookYaw = Math.max(-2.2, Math.min(2.2, lookYaw - dx * sens));
+    lookPitch = Math.max(-1, Math.min(1, lookPitch - dy * sens));
+  } else {
+    look(me, -dx * sens, -dy * sens);
+    const k = Math.exp(-18 * dt); lookYaw *= k; lookPitch *= k;
+  }
   frameDX = dx; frameDY = dy; dx = dy = 0;
 
   if (playing) {
     acc += dt;
     while (acc >= TICK) {
-      readInput(); step(state, input);
-      jumpQ = crouchQ = reloadQ = fireQ = false;
-      handleEvents();
-      if (state.grounded && !state.sliding) {
-        stepDist += Math.hypot(state.x - state.px, state.z - state.pz);
-        if (stepDist > (state.sprinting ? 2.4 : 2)) { stepDist = 0; sfx.step(); }
+      readInput();
+      step(world, [input, ...bots.map(b => updateBot(world, b, TICK))]);
+      queued.clear(); fireQ = false;
+      for (const e of world.events) handleEvent(e);
+      world.events.length = 0;
+      if (me.grounded && !me.sliding) {
+        stepDist += Math.hypot(me.x - me.px, me.z - me.pz);
+        if (stepDist > (me.sprinting ? 2.4 : 2)) { stepDist = 0; sfx.step(); }
       }
+      // a finished match starts over once the result has been shown
+      if (world.winner >= 0 && world.over <= 0) newGame();
       acc -= TICK;
     }
   }
-  view.frame(state, playing ? acc / TICK : 1, dt, settings.fov, eyeHeight(state), frameDX, frameDY);
+  const s = world.players[0];
+  view.frame(world, playing ? acc / TICK : 1, dt, settings.fov, eyeHeight(s), frameDX, frameDY, shoulder, lookYaw, lookPitch);
 
   hitT -= dt; feedT -= dt;
   $('hitm').style.opacity = hitT > 0 ? '1' : '0';
   $('feed').style.opacity = String(Math.max(0, Math.min(1, feedT * 3)));
-  const speed = Math.hypot(state.vx, state.vz);
-  const gap = 5 + (1 - state.ads) * (6 + speed * 1.1 + (state.grounded ? 0 : 10) + state.recoilPitch * 120);
-  const show = state.ads < 0.5 && !state.sprinting ? '1' : '0';
+  hurtT -= dt;
+  $('hurt').style.opacity = String(s.dead > 0 ? 0.8 : Math.max(0, hurtT));
+  if (attacker >= 0) {
+    const a = world.players[attacker];
+    const bearing = s.yaw - Math.atan2(-(a.x - s.x), -(a.z - s.z));
+    $('dir').style.opacity = String(Math.max(0, Math.min(1, hurtT * 3)));
+    $('dir').style.transform = `rotate(${bearing}rad)`;
+  }
+  const speed = Math.hypot(s.vx, s.vz);
+  const gap = 5 + (1 - s.ads) * (6 + speed * 1.1 + (s.grounded ? 0 : 10) + s.recoilPitch * 120);
+  const show = s.ads < 0.5 && !s.sprinting && s.dead <= 0 ? '1' : '0';
   cross.forEach((c, i) => {
     const horiz = i < 2, dir = i % 2 ? 1 : -1;
     c.style.width = horiz ? '8px' : '2px'; c.style.height = horiz ? '2px' : '8px';
     c.style.left = `${horiz ? dir * gap - 4 : -1}px`; c.style.top = `${horiz ? -1 : dir * gap - 4}px`;
     c.style.opacity = show;
   });
-  const acc100 = state.shots ? Math.round(100 * state.hits / state.shots) : 0;
-  const hud = `${state.ammo}|${state.reloading > 0}|${state.kills}|${acc100}|${speed.toFixed(1)}`;
+  $<HTMLElement>('sbar').style.width = `${100 * s.shield / VITALS.shield}%`;
+  $<HTMLElement>('hbar').style.width = `${100 * s.health / VITALS.health}%`;
+  const key = keyName(binds.shield[0] ?? '?');
+  const shieldText = s.recharge > 0 ? 'RECHARGING…' : s.rechargeCd > 0 ? `Recharge in ${Math.ceil(s.rechargeCd)}s` : `[${key}] Recharge ready`;
+  const acc100 = s.shots ? Math.round(100 * s.hits / s.shots) : 0;
+  const board = bots.length
+    ? `First to ${MATCH.killsToWin}\n` + [...world.players].sort((a, b) => b.kills - a.kills).map(p => `${p.name}  ${p.kills} / ${p.deaths}`).join('\n')
+    : `Down: ${s.kills} · Accuracy: ${acc100}%`;
+  const banner = world.winner >= 0 ? (world.winner === 0 ? 'YOU WIN' : `${world.players[world.winner].name} WINS`) : s.dead > 0 ? `Respawning in ${Math.ceil(s.dead)}` : '';
+  const hud = `${s.ammo}|${s.reloading > 0}|${speed.toFixed(1)}|${shieldText}|${board}|${banner}`;
   if (hud !== hudCache) {
     hudCache = hud;
-    $('ammo').innerHTML = `${state.reloading > 0 ? '··' : state.ammo}<small>${GUN.name} / ${GUN.mag}</small>`;
-    $('score').textContent = `Down: ${state.kills} · Accuracy: ${acc100}%`;
+    $('ammo').innerHTML = `${s.reloading > 0 ? '··' : s.ammo}<small>${GUN.name} / ${GUN.mag}</small>`;
+    $('score').textContent = board;
+    $('banner').textContent = banner;
+    $('shieldtext').textContent = shieldText;
     $('speed').textContent = `${speed.toFixed(1)} m/s`;
   }
 }
 requestAnimationFrame(loop);
-(window as any).__game = { state, step, input };

@@ -34,3 +34,7 @@ export const TARGETS: TargetSpawn[] = [
   { x: -22, y: 1.3, z: -30, strafe: 4, speed: 2.8 },
   { x: 0, y: 0, z: -34, strafe: 12, speed: 3.5 },
 ];
+
+export const SPAWNS: [number, number][] = [
+  [0, 25], [-25, -36], [25, -35], [-25, 24], [25, 24], [-25, -8], [26, -12], [0, -36], [12, 22], [-12, -36],
+];

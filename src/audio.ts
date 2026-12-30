@@ -42,8 +42,21 @@ function tone(gain: number, dur: number, from: number, to: number, type: Oscilla
 
 export const sfx = {
   shot() { noise(0.55, 0.11, 2600 + Math.random() * 500); noise(0.3, 0.03, 4000, 'highpass'); tone(0.6, 0.09, 170, 50, 'triangle'); },
-  hit() { tone(0.25, 0.04, 1500, 1100, 'square'); },
-  head() { tone(0.35, 0.16, 2400, 2000); tone(0.2, 0.05, 1600, 1200, 'square'); },
+  enemyShot(dist: number) { const v = Math.min(0.35, 2.2 / (dist + 4)); noise(v, 0.09, 2400 - Math.min(1800, dist * 40)); tone(v * 0.7, 0.08, 150, 55, 'triangle'); },
+  hit(style: number) {
+    if (style === 1) { noise(0.5, 0.025, 1400, 'bandpass'); tone(0.45, 0.05, 750, 380); }       // thock
+    else if (style === 2) { noise(0.4, 0.015, 6000, 'highpass'); tone(0.22, 0.035, 3200, 2900); } // click
+    else tone(0.25, 0.04, 1500, 1100, 'square');                                                  // tick
+  },
+  head(style: number) {
+    if (style === 1) { noise(0.7, 0.05, 3500, 'highpass'); tone(0.4, 0.09, 1100, 300, 'square'); tone(0.25, 0.2, 2900, 2700); }  // crack
+    else if (style === 2) { tone(0.3, 0.38, 1760, 1750); tone(0.22, 0.3, 2640, 2630); noise(0.3, 0.02, 5000, 'highpass'); }     // bell
+    else { tone(0.35, 0.16, 2400, 2000); tone(0.2, 0.05, 1600, 1200, 'square'); }                                                // ding
+  },
+  shieldBreak() { noise(0.45, 0.22, 4500, 'highpass'); tone(0.3, 0.2, 1300, 300, 'sawtooth'); },
+  hurt(shielded: boolean) { if (shielded) tone(0.3, 0.07, 900, 600); else { noise(0.35, 0.08, 500); tone(0.3, 0.09, 130, 70); } },
+  recharge() { tone(0.14, 0.6, 300, 900, 'triangle'); },
+  denied() { tone(0.15, 0.09, 200, 160, 'square'); },
   kill() { tone(0.3, 0.08, 700, 700, 'triangle'); tone(0.3, 0.14, 1050, 1050, 'triangle', 0.07); },
   reload() { noise(0.25, 0.05, 1800, 'bandpass', 0.15); noise(0.3, 0.06, 1200, 'bandpass', 0.8); noise(0.35, 0.04, 2500, 'bandpass', 1.35); },
   dry() { noise(0.2, 0.03, 3000, 'bandpass'); },
