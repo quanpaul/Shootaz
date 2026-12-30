@@ -1,7 +1,7 @@
 // Bots only produce the same Input a human would, so they obey the same movement and gun rules.
 import { MOVE, SKILL } from './config';
 import { BOXES, SPAWNS } from './world';
-import { emptyInput, eyeHeight, height, rand, rayBox, type Input, type Player, type State } from './sim';
+import { emptyInput, eyeHeight, eyePos, height, rand, rayBox, type Input, type Player, type State } from './sim';
 
 // ---- navigation grid (1 m cells, ground level) ----
 const X0 = -29, Z0 = -39, W = 58, D = 68;
@@ -42,13 +42,14 @@ function findPath(fx: number, fz: number, tx: number, tz: number): number[] {
 }
 
 // ---- perception ----
-function canSee(a: Player, b: Player) {
-  const o = [a.x, a.y + eyeHeight(a), a.z];
-  for (const up of [height(b) - 0.2, height(b) * 0.55]) {
-    const d = [b.x - o[0], b.y + up - o[1], b.z - o[2]];
-    if (!BOXES.some(box => rayBox(o, d, box.min, box.max) < 1)) return true;
+// Returns the point on b that a can see (chest preferred, else head), or null.
+function canSee(a: Player, b: Player): number[] | null {
+  const o = eyePos(a), head = eyePos(b);
+  for (const p of [[b.x, b.y + height(b) * 0.6, b.z], [head[0], head[1], head[2]]]) {
+    const d = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
+    if (!BOXES.some(box => rayBox(o, d, box.min, box.max) < 1)) return p;
   }
-  return false;
+  return null;
 }
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -64,7 +65,7 @@ export type Bot = ReturnType<typeof createBot>;
 export function updateBot(w: State, bot: Bot, dt: number): Input {
   const me = w.players[bot.id], inp = bot.input, k = SKILL[w.skill];
   inp.forward = inp.right = 0;
-  inp.sprint = inp.crouch = inp.crouchPressed = inp.jumpPressed = inp.fire = inp.ads = inp.reloadPressed = inp.shieldPressed = false;
+  inp.sprint = inp.crouch = inp.crouchPressed = inp.jumpPressed = inp.fire = inp.ads = inp.reloadPressed = false;
   if (me.dead > 0) { bot.target = -1; bot.hasGoal = false; bot.path.length = 0; return inp; }
 
   // look for someone a few times a second
@@ -96,12 +97,13 @@ export function updateBot(w: State, bot: Bot, dt: number): Input {
   if (t && (t.dead > 0 || bot.lost > 4)) { bot.target = -1; return inp; }
   const visible = !!t && bot.lost === 0;
 
-  if (me.rechargeCd <= 0 && me.health + me.shield < k.shield) inp.shieldPressed = true;
-
   let wantYaw = me.yaw, wantPitch = 0;
   if (t && visible) {
     bot.lastX = t.x; bot.lastZ = t.z; bot.seen += dt;
-    const dx = t.x - me.x, dz = t.z - me.z, dist = Math.hypot(dx, dz);
+    const seenAt = canSee(me, t) ?? [t.x, t.y + height(t) * 0.6, t.z];
+    const headAt = eyePos(t), headOnly = seenAt[1] > t.y + height(t) * 0.7;
+    const aim = bot.head || headOnly ? headAt : seenAt;
+    const dx = aim[0] - me.x, dz = aim[2] - me.z, dist = Math.hypot(dx, dz);
     if ((bot.errT -= dt) <= 0) {
       // aim error: wanders, and tightens the longer they have had sight of you
       const tight = Math.max(0.45, 1.3 - bot.seen * 0.5);
@@ -109,9 +111,8 @@ export function updateBot(w: State, bot: Bot, dt: number): Input {
       bot.errYaw = (rand(w) - 0.5) * 2 * k.error * tight * Math.PI / 180;
       bot.errPitch = (rand(w) - 0.5) * k.error * tight * Math.PI / 180;
     }
-    const aimY = t.y + (bot.head ? height(t) - 0.17 : height(t) * 0.6);
     wantYaw = Math.atan2(-dx, -dz) + bot.errYaw - me.recoilYaw * k.recoil;
-    wantPitch = Math.atan2(aimY - (me.y + eyeHeight(me)), dist) + bot.errPitch - me.recoilPitch * k.recoil;
+    wantPitch = Math.atan2(aim[1] - (me.y + eyeHeight(me)), dist) + bot.errPitch - me.recoilPitch * k.recoil;
 
     if ((bot.strafeT -= dt) <= 0) { bot.strafeT = 0.35 + rand(w) * 0.8; bot.strafe = rand(w) < 0.5 ? -1 : 1; if (rand(w) < k.jump * 0.4) inp.jumpPressed = true; }
     inp.right = rand(w) < 1 && k.strafe > 0 ? bot.strafe : 0;

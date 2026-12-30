@@ -12,6 +12,9 @@
   #score{right:16px;top:12px;text-align:right;font-weight:600;font-size:14px;line-height:1.5;white-space:pre}
   #ammo{right:28px;bottom:22px;font-size:38px;font-weight:800;text-align:right}
   #ammo small{display:block;font-size:13px;opacity:.75}
+  #killfeed{left:24px;bottom:78px;font-size:13px;font-weight:600;line-height:1.3}
+  #killfeed div{background:#0007;border-radius:3px;padding:2px 8px;margin-top:3px;width:max-content}
+  #killfeed div.me{background:#e07a2fcc}
   #vitals{left:24px;bottom:22px;width:260px;font-weight:700;font-size:13px}
   .bar{height:12px;background:#0008;margin:4px 0;border-radius:3px;overflow:hidden}
   .bar i{display:block;height:100%;width:100%}
@@ -44,7 +47,8 @@
 <div class="hud" id="perf"><div id="fps"></div><canvas id="graph" width="180" height="40"></canvas></div>
 <div class="hud" id="score"></div>
 <div class="hud" id="ammo"></div>
-<div class="hud" id="vitals"><div id="shieldtext"></div><div class="bar"><i id="sbar"></i></div><div class="bar"><i id="hbar"></i></div></div>
+<div class="hud" id="vitals"><div class="bar"><i id="sbar"></i></div><div class="bar"><i id="hbar"></i></div></div>
+<div class="hud" id="killfeed"></div>
 <div class="hud" id="speed"></div>
 <div class="hud" id="cross"><i></i><i></i><i></i><i></i></div>
 <div class="hud" id="dir"><i></i></div>
@@ -52,13 +56,13 @@
 <div class="hud" id="feed"></div>
 <div class="hud" id="banner"></div>
 <div id="menu"><div id="panel">
-  <h1>SHOOTAZ</h1><div class="keys">Prototype 3: bot deathmatch</div>
+  <h1>SHOOTAZ</h1><div class="keys">Prototype 4: bot deathmatch</div>
   <button id="play">CLICK TO PLAY</button>
   <label>Mode <select id="mode"><option value="match">Deathmatch vs bots</option><option value="range">Target range</option></select></label>
   <label>Bot skill <select id="skill"><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select></label>
   <label>Bots <select id="bots"><option>3</option><option>4</option><option>5</option></select></label>
-  <label>Hitmarker sound <select id="hitSound"><option value="0">Tick</option><option value="1">Thock</option><option value="2">Click</option></select></label>
-  <label>Headshot sound <select id="headSound"><option value="0">Ding</option><option value="1">Crack</option><option value="2">Bell</option></select></label>
+  <label>Hitmarker sound <select id="hitFx"><option value="0">Classic</option><option value="1">Sharp</option><option value="2">Heavy</option></select></label>
+  <label>Headshot sound <select id="headFx"><option value="0">Helmet</option><option value="1">Crunch</option><option value="2">Snap</option></select></label>
   <label>Sensitivity <input type="range" id="sens" min="0.2" max="4" step="0.05"><span></span></label>
   <label>ADS sensitivity <input type="range" id="adsSens" min="0.3" max="1.5" step="0.05"><span></span></label>
   <label>Field of view <input type="range" id="fov" min="80" max="120" step="1"><span></span></label>
@@ -66,7 +70,7 @@
   <label>Volume <input type="range" id="vol" min="0" max="1" step="0.05"><span></span></label>
   <button class="alt" id="full">Toggle fullscreen (stops Ctrl+W closing the tab)</button>
   <details><summary>Key bindings</summary><div id="binds"></div><button class="alt" id="reset">Reset to defaults</button></details>
-  <div class="keys">Left mouse fire · Right mouse aim · Esc menu<br>Sprint then crouch to slide · jump out of a slide to keep speed</div>
+  <div class="keys">Left mouse fire · Right mouse aim · Esc menu<br>Hold the peek key to lean toward your gun shoulder<br>Sprint then crouch to slide · jump out of a slide to keep speed</div>
 </div></div>
 <script type="module" src="/src/main.ts"></script>
 </body>

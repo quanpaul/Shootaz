@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BOXES } from './world';
-import { height, type State } from './sim';
+import { eyePos, height, type State } from './sim';
+import { LEAN } from './config';
 
 function gridTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -173,7 +174,7 @@ export function createView(canvas: HTMLCanvasElement) {
     camera.updateProjectionMatrix(); vmCam.updateProjectionMatrix();
   }
 
-  function frame(w: State, alpha: number, dt: number, hfov: number, eyeTarget: number, mouseDX: number, mouseDY: number, shoulder: number, lookYaw: number, lookPitch: number) {
+  function frame(w: State, alpha: number, dt: number, hfov: number, eyeTarget: number, mouseDX: number, mouseDY: number, shoulder: number) {
     const s = w.players[0];
     side += (shoulder - side) * (1 - Math.exp(-16 * dt));
     const speed = Math.hypot(s.vx, s.vz);
@@ -185,8 +186,9 @@ export function createView(canvas: HTMLCanvasElement) {
     if (s.grounded && !s.sliding && speed > 1) bobT += dt * speed * 1.5;
     const bobAmt = s.grounded && !s.sliding ? Math.min(1, speed / 7) * (1 - s.ads * 0.9) : 0;
 
-    camera.position.set(s.px + (s.x - s.px) * alpha, s.py + (s.y - s.py) * alpha + eye - landDip, s.pz + (s.z - s.pz) * alpha);
-    camera.rotation.set(Math.max(-1.54, Math.min(1.54, s.pitch + s.recoilPitch + lookPitch)), s.yaw + s.recoilYaw + lookYaw, roll + (s.dead > 0 ? 0.35 : 0));
+    const e = eyePos(s);
+    camera.position.set(s.px + (s.x - s.px) * alpha + e[0] - s.x, s.py + (s.y - s.py) * alpha + eye - landDip, s.pz + (s.z - s.pz) * alpha + e[2] - s.z);
+    camera.rotation.set(s.pitch + s.recoilPitch, s.yaw + s.recoilYaw, roll - s.lean * LEAN.roll + (s.dead > 0 ? 0.35 : 0));
     const zoom = 1 - 0.25 * s.ads;
     const h = (hfov + fovKick * (1 - s.ads)) * Math.PI / 180;
     // FOV is defined horizontally at 16:9, so wider screens see a bit more to the sides.
@@ -214,8 +216,7 @@ export function createView(canvas: HTMLCanvasElement) {
     for (const p of sparks) if (p.m.visible) { p.life -= dt; p.m.scale.setScalar(Math.max(0.1, p.life / 0.12) * 1.6); p.m.visible = p.life > 0; }
     syncTargets(w, alpha);
     syncPlayers(w, alpha, dt);
-    // head look: the gun stays where the body is facing
-    gun.visible = s.dead <= 0 && Math.abs(lookYaw) < 0.5 && Math.abs(lookPitch) < 0.4;
+    gun.visible = s.dead <= 0;
 
     renderer.info.autoReset = false; renderer.info.reset();
     renderer.clear();

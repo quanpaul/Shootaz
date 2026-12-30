@@ -1,15 +1,15 @@
 // Pure game simulation: no DOM, no rendering. Input goes in, state and events come out.
 // Kept separate so a multiplayer server can run the same code later.
-import { GUN, MATCH, MOVE, TARGET, TICK, VITALS, type Skill } from './config';
+import { GUN, LEAN, MATCH, MOVE, TARGET, TICK, VITALS, type Skill } from './config';
 import { BOXES, SPAWNS, TARGETS, type Box, type TargetSpawn } from './world';
 
 export interface Input {
   forward: number; right: number;
   sprint: boolean; crouch: boolean; crouchPressed: boolean; jumpPressed: boolean;
-  fire: boolean; ads: boolean; reloadPressed: boolean; shieldPressed: boolean;
+  fire: boolean; ads: boolean; reloadPressed: boolean; lean: number; // -1 left, 1 right
 }
 
-export const emptyInput = (): Input => ({ forward: 0, right: 0, sprint: false, crouch: false, crouchPressed: false, jumpPressed: false, fire: false, ads: false, reloadPressed: false, shieldPressed: false });
+export const emptyInput = (): Input => ({ forward: 0, right: 0, sprint: false, crouch: false, crouchPressed: false, jumpPressed: false, fire: false, ads: false, reloadPressed: false, lean: 0 });
 
 export interface Target { spawn: TargetSpawn; x: number; y: number; z: number; px: number; hp: number; dead: number; t: number; }
 
@@ -21,7 +21,7 @@ export type Ev = { p: number } & (
   | { type: 'shieldBreak'; victim: number }
   | { type: 'jump' } | { type: 'slide' } | { type: 'mantle' }
   | { type: 'land'; speed: number } | { type: 'reload' } | { type: 'dry' }
-  | { type: 'recharge' } | { type: 'denied' } | { type: 'spawn' } | { type: 'win' });
+  | { type: 'spawn' } | { type: 'win' });
 
 const DEG = Math.PI / 180;
 
@@ -35,7 +35,7 @@ function createPlayer(id: number, name: string, x: number, z: number) {
     mantle: 0, mx0: 0, my0: 0, mz0: 0, mx1: 0, my1: 0, mz1: 0,
     sprinting: false, sprintOut: 0,
     ammo: GUN.mag, reloading: 0, cooldown: 0, ads: 0, shotIndex: 0, sinceShot: 1,
-    health: VITALS.health, shield: VITALS.shield, sinceHurt: 99, recharge: 0, rechargeRate: 0, rechargeCd: 0,
+    health: VITALS.health, shield: VITALS.shield, sinceHurt: 99, lean: 0,
     dead: 0, lastAttacker: -1,
     kills: 0, deaths: 0, shots: 0, hits: 0,
   };
@@ -226,7 +226,7 @@ function damage(w: State, by: Player, v: Player, amount: number, head: boolean) 
   v.health -= amount - absorbed;
   if (absorbed > 0 && v.shield <= 0) w.events.push({ p: by.id, type: 'shieldBreak', victim: v.id });
   if (v.health > 0) return;
-  v.health = 0; v.dead = VITALS.respawn; v.deaths++; v.recharge = 0;
+  v.health = 0; v.dead = VITALS.respawn; v.deaths++;
   by.kills++;
   w.events.push({ p: by.id, type: 'kill', head, victim: v.id });
   if (by.kills >= MATCH.killsToWin) { w.over = MATCH.restart; w.winner = by.id; w.events.push({ p: by.id, type: 'win' }); }
@@ -239,23 +239,30 @@ function shoot(w: State, s: Player) {
   const spread = (GUN.adsSpread + (hip - GUN.adsSpread) * (1 - s.ads)) * DEG;
   const a = rand(w) * Math.PI * 2, r = Math.sqrt(rand(w)) * spread;
   const yaw = s.yaw + s.recoilYaw + Math.cos(a) * r, pitch = s.pitch + s.recoilPitch + Math.sin(a) * r;
-  const o = [s.x, s.y + eyeHeight(s), s.z];
+  const o = eyePos(s);
   const d = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
 
   let best = 200, hit: Hit = 'none', target: Target | null = null, enemy: Player | null = null;
   if (d[1] < 0 && -o[1] / d[1] < best) { best = -o[1] / d[1]; hit = 'world'; }
   for (const b of BOXES) { const t = rayBox(o, d, b.min, b.max); if (t < best) { best = t; hit = 'world'; } }
   // returns true if this body is now the closest thing hit
-  const test = (x: number, y: number, z: number, h: number) => {
+  const test = (x: number, y: number, z: number, h: number, ox = 0, oz = 0) => {
     const neck = y + h - 0.35;
-    const head = rayBox(o, d, [x - 0.18, neck, z - 0.18], [x + 0.18, y + h + 0.02, z + 0.18]);
-    const body = rayBox(o, d, [x - 0.33, y, z - 0.25], [x + 0.33, neck, z + 0.25]);
+    // a leaning player exposes the head fully out to the side, and the chest half as far
+    const chest = neck - 0.55;
+    const head = rayBox(o, d, [x + ox - 0.18, neck, z + oz - 0.18], [x + ox + 0.18, y + h + 0.02, z + oz + 0.18]);
+    const body = Math.min(
+      rayBox(o, d, [x + ox / 2 - 0.33, chest, z + oz / 2 - 0.25], [x + ox / 2 + 0.33, neck, z + oz / 2 + 0.25]),
+      rayBox(o, d, [x - 0.33, y, z - 0.25], [x + 0.33, chest, z + 0.25]));
     if (Math.min(head, body) >= best) return false;
     best = Math.min(head, body); hit = head < body ? 'head' : 'body';
     return true;
   };
   for (const t of w.targets) if (t.dead <= 0 && test(t.x, t.y, t.z, 1.8)) { target = t; enemy = null; }
-  for (const p of w.players) if (p !== s && p.dead <= 0 && test(p.x, p.y, p.z, height(p))) { enemy = p; target = null; }
+  for (const p of w.players) if (p !== s && p.dead <= 0) {
+    const e = eyePos(p);
+    if (test(p.x, p.y, p.z, height(p), e[0] - p.x, e[2] - p.z)) { enemy = p; target = null; }
+  }
 
   const h = hit as Hit;
   w.events.push({ p: s.id, type: 'shot', end: [o[0] + d[0] * best, o[1] + d[1] * best, o[2] + d[2] * best], hit: h, victim: enemy ? enemy.id : -1, shielded: !!enemy && enemy.shield > 0 });
@@ -309,24 +316,25 @@ export function look(s: Player, dYaw: number, dPitch: number) {
   s.pitch = Math.max(-1.54, Math.min(1.54, s.pitch + dPitch));
 }
 
-function vitals(w: State, s: Player, inp: Input, dt: number) {
+function vitals(s: Player, inp: Input, dt: number) {
+  const target = s.sprinting || s.sliding || s.mantle > 0 ? 0 : inp.lean;
+  s.lean += Math.sign(target - s.lean) * Math.min(Math.abs(target - s.lean), dt / LEAN.time);
   s.sinceHurt += dt;
-  s.rechargeCd = Math.max(0, s.rechargeCd - dt);
-  if (inp.shieldPressed) {
-    const missing = VITALS.health + VITALS.shield - s.health - s.shield;
-    if (s.rechargeCd > 0 || missing <= 0) w.events.push({ p: s.id, type: 'denied' });
-    else {
-      s.recharge = VITALS.rechargeTime; s.rechargeRate = missing / VITALS.rechargeTime; s.rechargeCd = VITALS.rechargeCooldown;
-      w.events.push({ p: s.id, type: 'recharge' });
-    }
-  }
-  if (s.recharge > 0) {
-    s.recharge -= dt;
-    const gain = s.rechargeRate * dt, toHealth = Math.min(gain, VITALS.health - s.health);
-    s.health += toHealth;
-    s.shield = Math.min(VITALS.shield, s.shield + gain - toHealth);
-  }
-  if (s.sinceHurt > VITALS.regenDelay) s.health = Math.min(VITALS.health, s.health + VITALS.regenRate * dt);
+  if (s.sinceHurt < VITALS.regenDelay) return;
+  if (s.health < VITALS.health) s.health = Math.min(VITALS.health, s.health + VITALS.healthRate * dt);
+  else s.shield = Math.min(VITALS.shield, s.shield + VITALS.shieldRate * dt);
+}
+
+/** Where a player's eyes are, including lean. Leaning stops short of walls. */
+export function eyePos(s: Player): [number, number, number] {
+  const y = s.y + eyeHeight(s);
+  if (!s.lean) return [s.x, y, s.z];
+  const dir = Math.sign(s.lean), reach = LEAN.dist + 0.15;
+  const d = [Math.cos(s.yaw) * dir * reach, 0, -Math.sin(s.yaw) * dir * reach];
+  let free = 1;
+  for (const b of BOXES) free = Math.min(free, rayBox([s.x, y, s.z], d, b.min, b.max));
+  const k = Math.min(Math.abs(s.lean) * LEAN.dist, Math.max(0, free * reach - 0.15)) / reach;
+  return [s.x + d[0] * k, y, s.z + d[2] * k];
 }
 
 function respawn(w: State, s: Player) {
@@ -353,7 +361,7 @@ export function step(w: State, inputs: Input[]) {
     const inp = inputs[s.id];
     move(w, s, inp, TICK);
     weapon(w, s, inp, TICK);
-    vitals(w, s, inp, TICK);
+    vitals(s, inp, TICK);
   }
   for (const t of w.targets) {
     t.px = t.x;
