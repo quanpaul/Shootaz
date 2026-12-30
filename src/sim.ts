@@ -124,7 +124,7 @@ function move(s: State, inp: Input, dt: number) {
   if (inp.crouch || s.sliding) s.crouched = true;
   else if (s.crouched && !overlaps(s.x, s.y, s.z, MOVE.standHeight)) s.crouched = false;
 
-  s.sprinting = inp.sprint && inp.forward > 0 && !s.crouched && !inp.ads && !inp.fire && s.reloading <= 0;
+  s.sprinting = inp.sprint && inp.forward > 0 && !s.crouched && !inp.fire && s.reloading <= 0;
 
   if (s.jumpBuf > 0 && s.coyote > 0 && !(s.crouched && overlaps(s.x, s.y, s.z, MOVE.standHeight))) {
     s.vy = MOVE.jumpVel; s.grounded = false; s.coyote = 0; s.jumpBuf = 0;
@@ -141,7 +141,7 @@ function move(s: State, inp: Input, dt: number) {
       const l = Math.hypot(dx, dz) || 1;
       s.vx = (dx / l) * ns; s.vz = (dz / l) * ns;
     } else {
-      const max = s.crouched ? MOVE.crouch : inp.ads ? MOVE.ads : s.sprinting ? MOVE.sprint : MOVE.walk;
+      const max = s.crouched ? MOVE.crouch : s.sprinting ? (inp.ads ? MOVE.sprintAds : MOVE.sprint) : inp.ads ? MOVE.ads : MOVE.walk;
       const tx = wx * max, tz = wz * max;
       const dvx = tx - s.vx, dvz = tz - s.vz, d = Math.hypot(dvx, dvz);
       const step = (wl > 0 ? MOVE.accel : MOVE.decel) * dt;
@@ -233,7 +233,7 @@ function shoot(s: State) {
 }
 
 function weapon(s: State, inp: Input, dt: number) {
-  s.sprintOut = s.sprinting ? GUN.sprintToFire : Math.max(0, s.sprintOut - dt);
+  s.sprintOut = s.sprinting && s.ads < 0.5 ? GUN.sprintToFire : Math.max(0, s.sprintOut - dt);
   const adsTarget = inp.ads && s.reloading <= 0 && s.mantle <= 0 ? 1 : 0;
   s.ads += Math.sign(adsTarget - s.ads) * Math.min(Math.abs(adsTarget - s.ads), dt / GUN.adsTime);
   s.cooldown = Math.max(s.cooldown - dt, -dt);

@@ -163,7 +163,7 @@ export function createView(canvas: HTMLCanvasElement) {
     kick *= Math.exp(-18 * dt);
     const a = s.ads * s.ads * (3 - 2 * s.ads);
     const reload = s.reloading > 0 ? Math.sin(Math.min(1, Math.min(s.reloading, 1.6 - s.reloading) / 0.25) * Math.PI / 2) : 0;
-    const sprint = s.sprinting ? 1 : 0;
+    const sprint = s.sprinting ? 1 - s.ads : 0;
     const lower = Math.max(sprint, s.mantle > 0 ? 1.5 : 0);
     gun.userData.lower = (gun.userData.lower ?? 0) + (lower - (gun.userData.lower ?? 0)) * ease(16);
     const l = gun.userData.lower as number;

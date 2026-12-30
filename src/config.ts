@@ -2,11 +2,11 @@
 export const TICK = 1 / 120;
 
 export const MOVE = {
-  walk: 5.4, sprint: 7.8, ads: 3.8, crouch: 3.0,
+  walk: 6.05, sprint: 8.75, sprintAds: 7.9, ads: 3.8, crouch: 3.0,
   accel: 80, decel: 65,
   gravity: 22, jumpVel: 7.1, coyote: 0.1, jumpBuffer: 0.12,
   airAccel: 40, airWishCap: 1.2, airSteer: 1.6, maxSpeed: 14,
-  slideMinSpeed: 6.2, slideBoost: 11, slideFriction: 8.5, slideEndSpeed: 4.2,
+  slideMinSpeed: 6.7, slideBoost: 11, slideFriction: 8.5, slideEndSpeed: 4.2,
   slideMaxTime: 0.9, slideCooldown: 0.5, slideSteer: 1.2,
   mantleMin: 0.4, mantleMax: 1.35, mantleTime: 0.22,
   radius: 0.35, standHeight: 1.8, crouchHeight: 1.1, stepHeight: 0.35,
