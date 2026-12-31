@@ -39,9 +39,9 @@ const base = {
 } as const;
 const gun = (g: Partial<Gun> & Pick<Gun, 'name' | 'blurb' | 'tier' | 'mag' | 'reload' | 'interval' | 'body' | 'head' | 'ideal'>): Gun => ({ ...base, ...g });
 
-// Everyone has 150 total (100 health + 50 shield), so 15 damage is a 10-shot kill.
+// Everyone has 150 total (100 health + 50 shield), so 20 damage is an 8-shot kill.
 export const GUNS = {
-  vx9: gun({ name: 'VX-9 Rifle', blurb: 'Your free all-rounder', tier: 0, mag: 30, reload: 1.6, interval: 0.08, body: 15, head: 25, ideal: [6, 20] }),
+  vx9: gun({ name: 'VX-9 Rifle', blurb: 'Your free all-rounder', tier: 0, mag: 30, reload: 1.6, interval: 0.1, body: 20, head: 33, kick: 0.56, ideal: [6, 20] }),
 
   smg: gun({ name: 'SMG', blurb: 'Shreds up close, and you run faster', tier: 1, branch: 'rush', mag: 32, reload: 1.4, interval: 0.063, body: 14, head: 19, drop: [12, 28, 0.5], hipSpread: 0.9, kick: 0.34, sway: 1.2, adsTime: 0.14, sprintToFire: 0.06, move: 1.08, ideal: [3, 12] }),
   pump: gun({ name: 'Pump Shotgun', blurb: 'One or two blasts point blank', tier: 2, branch: 'rush', mag: 6, reload: 2.2, interval: 0.85, auto: false, body: 13, head: 17, pellets: 10, drop: [7, 18, 0.15], hipSpread: 3, moveSpread: 0, airSpread: 0, adsSpread: 2.1, kick: 2.6, sway: 0, ideal: [2, 7] }),
@@ -116,9 +116,11 @@ export const VITALS = {
 };
 export const MATCH = { killsToWin: 20, restart: 7 };
 
+// error: aim wobble in degrees at 14 m (it grows up close, so distance doesn't make bots deadlier).
+// lag: seconds they trail behind a moving target, which is what makes strafing work against them.
 export const SKILL = {
-  easy:   { reaction: 0.6,  error: 5.5, turn: 3.2, strafe: 0.3,  head: 0,    jump: 0,   recoil: 0.3,  burst: 0.35 },
-  normal: { reaction: 0.34, error: 2.8, turn: 6,   strafe: 0.75, head: 0.12, jump: 0.1, recoil: 0.7,  burst: 0.6 },
-  hard:   { reaction: 0.2,  error: 1.3, turn: 11,  strafe: 1,    head: 0.3,  jump: 0.3, recoil: 0.95, burst: 1.1 },
+  easy:   { reaction: 0.7,  error: 6,   lag: 0.1, turn: 3.2, strafe: 0.3,  head: 0,    jump: 0,   recoil: 0.3,  burst: 0.35 },
+  normal: { reaction: 0.45, error: 3.6, lag: 0.085, turn: 5,  strafe: 0.75, head: 0.06, jump: 0.1, recoil: 0.7,  burst: 0.45 },
+  hard:   { reaction: 0.25, error: 1.7, lag: 0.035, turn: 9,  strafe: 1,    head: 0.25, jump: 0.3, recoil: 0.95, burst: 0.9 },
 };
 export type Skill = keyof typeof SKILL;

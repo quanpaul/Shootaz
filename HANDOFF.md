@@ -1,6 +1,6 @@
 # Shootaz handoff
 
-Written 30 Dec 2026, updated the same day after Prototype 8.
+Written 30 Dec 2026, updated the same day after Prototype 9.
 
 ## The goal
 A browser first-person shooter where movement, aim and gunplay are the main draw. Easy to pick up, fast but not overwhelming, and shared with friends and colleagues by link.
@@ -13,12 +13,12 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 - All work is on branch `prototype-1`. `main` only has the initial commit.
 - The owner plays by opening `docs/index.html` (sent to them as `Shootaz.html`). GitHub Pages was suggested but not confirmed set up.
 - Owner's frame rate: about 165 FPS average, 6.3 ms worst on build 1; still 165 on build 3.
-- **Build 6 (shop, guns, equipment, controllers)** got a "very nice" but no detailed notes. Owner playtested build 7 (mystery shop): "looking good". **Build 8 (three maps) has not had owner feedback yet.** Build 5 got a brief "I like it so far"; whether the low bloom is too strong is still open.
+- **Build 6 (shop, guns, equipment, controllers)** got a "very nice" but no detailed notes. Owner playtested build 7 (mystery shop): "looking good". Build 8 (three maps): enjoyed, no favourite map yet, but Normal bots were far too strong and the VX-9 fired too fast; both changed in build 9, **which has not had owner feedback yet.** Build 5 got a brief "I like it so far"; whether the low bloom is too strong is still open.
 
 ## What's in the game
 - Sprint, crouch, slide, slide-hop, air strafing, mantle, Q / E lean
 - 100 health + 50 shield, both recover automatically
-- Free-for-all vs 3 to 5 bots (Easy / Normal / Hard), first to 20, on Courtyard, Blockhouse or The Crown (or a random one each match); the original test yard is now only the target range
+- Free-for-all vs 1 to 5 bots (Easy / Normal / Hard), first to 20, on Courtyard, Blockhouse or The Crown (or a random one each match); the original test yard is now only the target range
 - Shop with 16 guns in four branches plus the free VX-9, and 13 pieces of equipment
 - Bots buy guns, switch by distance, and throw frag, flash, smoke, molotov and black hole; they also use decoys and plates
 - Xbox and PlayStation controllers: play, menus, shop, vibration, optional aim assist, button names on screen
@@ -34,6 +34,8 @@ All guns, equipment, prices and timings are tables in this one file.
 | Gun prices: opener / mid / showpiece | 200 / 350 / 750 |
 | Buying allowed | when dead, or after 3 s without shooting or being hit |
 | Carry | two guns, two pieces of equipment |
+| VX-9 | 600 rpm, 20 body / 33 head (8 / 5 shots, 0.7 / 0.4 s). Was 750 rpm, 15 / 25 |
+| Bots: seconds to kill a strafing player at 8 m | Easy 3.6, Normal 2.6, Hard 1.4 (were 2.1, 1.4, 0.9) |
 
 Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener.
 - Rush: SMG, Pump Shotgun, Nail Gun, Kickback Shotgun
@@ -55,6 +57,9 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 - **Mystery shop:** only the four openers are shown at first; everything else is a blacked-out silhouette whose price shows on hover. Buying an opener in a match reveals its branch for good, and the first one also reveals the basic equipment. The target range only stocks what has been found. A "Show everything" switch at the top right of the shop turns the mystery off. Discoveries are saved in the browser; every match still starts with 0 points and no bought guns.
 - **Maps are built for 1v1s:** short sight lines, staggered doors, no cross-map shots. Walls are taller than anyone can climb (`cap` in `world.ts`) so nobody snipes from the top. Spawns prefer places enemies can't see. Bots head for the busy middle only 25% of the time; more than that turned fights into pile-ups.
 - **Blockhouse replaced Basket Weave:** owner's choice. The finished Basket Weave is in git history at commit `23d0102`. All six drafts are in `design/layouts.js`.
+- **Bot aim:** the wobble grows up close and bots trail a moving target (`error` and `lag` in `SKILL`). Before this, the tighter maps made them much deadlier and strafing didn't help.
+- **VX-9:** owner wanted a slower fire rate with more damage per shot. Kill time was kept about the same.
+- **Lean works while sprinting** (owner's request), but not while sliding.
 - **Performance beats looks:** owner is happy to simplify models and graphics for speed.
 - **Sprint-aim slowdown:** keep for now, might go later.
 
@@ -63,9 +68,10 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 2. **Owner notes still wanted on builds 6 to 8.** Ask about prices, favourite and least favourite guns, and controller feel.
 3. **Balance to watch:** on the old open yard, bots did best with the Overheater and barely used the Kickback Shotgun. On the new, tighter maps the Kickback is now among their top guns. Bots are not people, so confirm by playing.
 4. **Map feedback.** Bot matches (clean 1v1 kills / kills over 20 m / seconds from spawn to first fight): Courtyard 49 / 5% / 4.0, Blockhouse 54 / 1% / 4.5, The Crown 52 / 3% / 4.3; old yard 38 / 53% / 2.0. Expect a few points of noise.
-5. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives are in the menu. Do not use ripped game audio.
-6. **Multiplayer:** wanted, not built.
-7. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.
+5. **1v1 maps:** four drafts in `design/duels.js` (Three Lanes, Switchback, The Loop, High Ground), waiting for the owner's picks. Duels to 20 kills took bots about 6 minutes, so first to 10 was suggested.
+6. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives are in the menu. Do not use ripped game audio.
+7. **Multiplayer:** wanted, not built.
+8. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.
 
 ## Code map
 - `src/config.ts` tuning numbers, gun and equipment tables, prices

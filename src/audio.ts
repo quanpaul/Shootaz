@@ -66,7 +66,7 @@ function play(b: AudioBuffer | undefined) {
 // One short recipe per gun: noise body [volume, seconds, brightness], crack volume, thump [volume, from Hz, to Hz, seconds].
 type Shot = [number, number, number, number, number, number, number, number];
 const SHOTS: Record<GunId, Shot> = {
-  vx9: [0.55, 0.11, 2850, 0.3, 0.6, 170, 50, 0.09],
+  vx9: [0.62, 0.13, 2500, 0.32, 0.75, 160, 44, 0.115],
   smg: [0.42, 0.07, 3600, 0.32, 0.4, 220, 80, 0.06],
   pump: [0.95, 0.26, 1500, 0.4, 0.95, 130, 36, 0.2],
   nail: [0.25, 0.04, 5200, 0.2, 0.3, 480, 190, 0.05],

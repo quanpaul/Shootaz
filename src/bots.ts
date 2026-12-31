@@ -15,7 +15,7 @@ function navFor(map: GameMap): Nav {
   for (let c = 0; c < w * d; c++) {
     const x = x0 + (c % w) + 0.5, z = z0 + Math.floor(c / w) + 0.5;
     let h = 0;
-    for (const b of map.boxes) if (b.climb && x > b.min[0] && x < b.max[0] && z > b.min[2] && z < b.max[2]) h = Math.max(h, b.max[1]);
+    for (const b of map.boxes) if (b.climb && x >= b.min[0] && x <= b.max[0] && z >= b.min[2] && z <= b.max[2]) h = Math.max(h, b.max[1]);
     n.h[c] = h;
     n.blocked[c] = map.boxes.some(b => x + r > b.min[0] && x - r < b.max[0] && z + r > b.min[2] && z - r < b.max[2] && b.max[1] > h + (b.climb ? 0.7 : 0.35))
       || Math.abs(x - fx) > fw / 2 - 0.4 || Math.abs(z - fz) > fd / 2 - 0.4 ? 1 : 0;
@@ -157,14 +157,16 @@ export function updateBot(w: State, bot: Bot, dt: number): Input {
     let dx = aim[0] - me.x, dz = aim[2] - me.z;
     const dist = Math.hypot(dx, dz);
     if (gun.speed) { const lead = dist / gun.speed * Math.min(1, k.recoil + 0.1); dx += t.vx * lead; dz += t.vz * lead; }
+    dx -= t.vx * k.lag; dz -= t.vz * k.lag;
     const slot = pickGun(me, dist);
     if (slot !== me.cur && me.swapT <= 0 && me.charge === 0 && bot.rest <= 0) { inp.swap = slot + 1; bot.rest = 0.5; }
     if ((bot.errT -= dt) <= 0) {
       // aim error: wanders, and tightens the longer they have had sight of you
       const tight = Math.max(0.45, 1.3 - bot.seen * 0.5);
       bot.errT = 0.22;
-      bot.errYaw = (rand(w) - 0.5) * 2 * k.error * tight * Math.PI / 180;
-      bot.errPitch = (rand(w) - 0.5) * k.error * tight * Math.PI / 180;
+      const err = k.error * tight * Math.max(0.7, Math.min(2.4, 14 / dist)) * Math.PI / 180;
+      bot.errYaw = (rand(w) - 0.5) * 2 * err;
+      bot.errPitch = (rand(w) - 0.5) * err;
     }
     wantYaw = Math.atan2(-dx, -dz) + bot.errYaw - me.recoilYaw * k.recoil;
     wantPitch = Math.atan2(aim[1] - (me.y + eyeHeight(me)), dist) + bot.errPitch - me.recoilPitch * k.recoil;
@@ -189,7 +191,8 @@ export function updateBot(w: State, bot: Bot, dt: number): Input {
     if (gun.mag && me.ammo[me.cur] < gun.mag * 0.5) inp.reloadPressed = true;
     if (gun.special === 'sticky' && t) inp.ads = w.projs.some(p => p.kind === 'sticky' && p.owner === me.id && p.stuck && Math.hypot(p.x - t.x, p.z - t.z) < 3);
     if (t) { bot.goalX = bot.lastX; bot.goalZ = bot.lastZ; bot.hasGoal = true; }
-    if (!bot.hasGoal || Math.hypot(bot.goalX - me.x, bot.goalZ - me.z) < 2) {
+    // being right underneath a raised goal doesn't count as getting there
+    if (!bot.hasGoal || (Math.hypot(bot.goalX - me.x, bot.goalZ - me.z) < 2 && Math.abs(nav.h[cellOf(bot.goalX, bot.goalZ)] - me.y) < 0.7)) {
       // head for the busy spots more often than the edges
       const from = w.map.goals.length && rand(w) < 0.25 ? w.map.goals : w.map.spawns, sp = from[Math.floor(rand(w) * from.length)];
       bot.goalX = sp[0]; bot.goalZ = sp[1]; bot.hasGoal = true; bot.repath = 0;
@@ -199,11 +202,15 @@ export function updateBot(w: State, bot: Bot, dt: number): Input {
     // drop waypoints we can already walk straight past
     const p = bot.path;
     while (p.length > 1 && clearLine(me.x, me.z, cx(p[p.length - 2]), cz(p[p.length - 2]))) p.pop();
-    while (p.length && Math.hypot(cx(p[p.length - 1]) - me.x, cz(p[p.length - 1]) - me.z) < 0.5) p.pop();
+    // on and around stairs, line up properly before moving on, and don't sprint past the first step
+    const next = p.slice(-3), stepping = next.some(c => Math.abs(nav.h[c] - nav.h[cellOf(me.x, me.z)]) > 0.1);
+    while (p.length && Math.hypot(cx(p[p.length - 1]) - me.x, cz(p[p.length - 1]) - me.z) < (stepping ? 0.2 : 0.5)) p.pop();
     if (p.length) {
       wantYaw = Math.atan2(-(cx(p[p.length - 1]) - me.x), -(cz(p[p.length - 1]) - me.z));
       inp.forward = 1;
-      inp.sprint = k.strafe > 0.5;
+      inp.sprint = k.strafe > 0.5 && !stepping;
+      // near stairs, turn first and then walk, or they swing wide into the side of them
+      if (stepping && Math.abs(wrap(wantYaw - me.yaw)) > 0.5) inp.forward = 0;
     } else bot.hasGoal = false;
     // stuck on a corner: hop and pick somewhere else
     bot.stuck = inp.forward && Math.hypot(me.vx, me.vz) < 1 ? bot.stuck + dt : 0;

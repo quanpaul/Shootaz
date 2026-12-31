@@ -121,5 +121,10 @@ test('bots reach the top of The Crown', () => {
   const w = createState(1, 'normal', 'crown'), bot = createBot(1), idle = emptyInput(); let top = 0;
   Object.assign(w.players[0], { x: 23, z: 23 }); w.players[0].dead = 1e9;
   for (let i = 0; i < 120 * 40 && top < 2.5; i++) { bot.goalX = 2.8; bot.goalZ = 2.8; bot.hasGoal = true; step(w, [idle, updateBot(w, bot, 1 / 120)]); top = Math.max(top, w.players[1].y); }
-  assert.ok(top > 2.5, `only got to ${top}`);
+  assert.ok(top >= 2.5, `only got to ${top}`);
+});
+
+test('leaning works while sprinting', () => {
+  const a = arena(30); Object.assign(a.inp[0], { forward: 1, sprint: true, lean: 1 }); a.run(0.5);
+  assert.ok(a.me.sprinting && a.me.lean === 1, `sprinting ${a.me.sprinting}, lean ${a.me.lean}`);
 });

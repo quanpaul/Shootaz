@@ -840,7 +840,7 @@ export function look(s: Player, dYaw: number, dPitch: number) {
 }
 
 function vitals(s: Player, inp: Input, dt: number) {
-  const target = s.sprinting || s.sliding || s.mantle > 0 ? 0 : inp.lean;
+  const target = s.sliding || s.mantle > 0 ? 0 : inp.lean;
   s.lean += Math.sign(target - s.lean) * Math.min(Math.abs(target - s.lean), dt / LEAN.time);
   s.sinceHurt += dt;
   if (s.sinceHurt < VITALS.regenDelay) return;

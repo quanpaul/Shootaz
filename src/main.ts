@@ -415,7 +415,7 @@ function loop(now: number) {
     }
   }
   const s = world.players[0];
-  view.frame(world, playing ? acc / TICK : 1, dt, settings.fov, eyeHeight(s), frameDX, frameDY, input.lean < 0 && !s.sprinting && !s.sliding ? -1 : 1);
+  view.frame(world, playing ? acc / TICK : 1, dt, settings.fov, eyeHeight(s), frameDX, frameDY, input.lean < 0 && !s.sliding ? -1 : 1);
 
   hitT -= dt; feedT -= dt;
   $('hitm').style.opacity = hitT > 0 ? '1' : '0';
