@@ -3,7 +3,7 @@ import { createState, step, look, eyeHeight, emptyInput, type State, type Ev } f
 import { createBot, updateBot, type Bot } from './bots';
 import { createView } from './view';
 import { initAudio, setVolume, sfx } from './audio';
-import { HITS, HEADS } from './hitsounds';
+import { HITS } from './hitsounds';
 
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const canvas = $<HTMLCanvasElement>('game');
@@ -12,12 +12,12 @@ let bots: Bot[] = [];
 const view = createView(canvas);
 
 const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, scale: 1, vol: 0.6 };
-Object.assign(settings, { hitFx: 0, headFx: 0, soundSet: 0 });
+Object.assign(settings, { hitFx: 0, soundSet: 0 });
 const choices: Record<string, string> = { mode: 'match', skill: 'normal', bots: '4' };
 try { Object.assign(choices, JSON.parse(localStorage.getItem('shootaz-match') ?? '{}')); } catch { /* storage unavailable */ }
 try { Object.assign(settings, JSON.parse(localStorage.getItem('shootaz') ?? '{}')); } catch { /* storage unavailable */ }
 // the sound list changed, so an old saved pick would point at the wrong sound
-if (settings.soundSet !== 2) Object.assign(settings, { hitFx: 0, headFx: 0, soundSet: 2 });
+if (settings.soundSet !== 3) Object.assign(settings, { hitFx: 0, soundSet: 3 });
 for (const key of Object.keys(settings)) {
   const el = $<HTMLInputElement>(key); if (el?.type !== 'range') continue;
   const out = el.nextElementSibling as HTMLElement;
@@ -48,15 +48,10 @@ for (const key of Object.keys(choices)) {
   el.value = choices[key];
   el.onchange = () => { choices[key] = el.value; save(); newGame(); $('play').textContent = 'CLICK TO PLAY'; };
 }
-for (const key of ['hitFx', 'headFx']) {
-  const el = $<HTMLSelectElement>(key);
-  el.append(...(key === 'hitFx' ? HITS : HEADS).map((h, i) => new Option(h.name, String(i))));
-  el.value = String(settings[key]);
-  el.onchange = () => {
-    settings[key] = +el.value; save(); initAudio(settings.vol);
-    key === 'hitFx' ? sfx.hit(settings[key]) : sfx.head(settings[key]); // preview
-  };
-}
+const hitFx = $<HTMLSelectElement>('hitFx');
+hitFx.append(...HITS.map((h, i) => new Option(h.name, String(i))));
+hitFx.value = String(settings.hitFx);
+hitFx.onchange = () => { settings.hitFx = +hitFx.value; save(); initAudio(settings.vol); sfx.hit(settings.hitFx); }; // preview
 
 // ---- key bindings ----
 const ACTIONS = { forward: 'Forward', back: 'Back', left: 'Left', right: 'Right', jump: 'Jump / mantle', sprint: 'Sprint', crouch: 'Crouch / slide', reload: 'Reload', leanLeft: 'Lean left (hold)', leanRight: 'Lean right (hold)' };
@@ -164,7 +159,7 @@ function handleEvent(e: Ev) {
       sfx.shot(); view.shot(e.end, e.hit, me.ads);
       if (e.hit === 'body' || e.hit === 'head') {
         hitT = 0.12; $('hitm').style.color = e.hit === 'head' ? '#ffd257' : e.shielded ? '#6fd8ff' : '#fff';
-        e.hit === 'head' ? sfx.head(settings.headFx) : sfx.hit(settings.hitFx);
+        e.hit === 'head' ? sfx.head() : sfx.hit(settings.hitFx);
       }
     } else {
       sfx.enemyShot(Math.hypot(who.x - me.x, who.z - me.z));

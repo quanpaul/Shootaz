@@ -38,11 +38,12 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 - **Shield recharge button:** built, then dropped for automatic recovery.
 - **Look-around and X shoulder swap:** replaced by Q / E lean.
 - **Kill ding:** removed.
+- **Headshot sound:** Crack Crunch, locked in (a Crack and Crunch blend, aiming for the standard Call of Duty style).
 - **Bloom:** very low so strafe fights feel good. If the gun is too strong, adjust or add distance damage drop-off.
 - **Sprint-aim slowdown:** keep for now, might go later.
 
 ## Open items
-1. **Hit and headshot sounds** still need approval. Target is close to MW2 (2009). Three options each are in the menu. Do not use ripped game audio.
+1. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives (Thwack X, Cross, Thwack) are in the menu. Do not use ripped game audio.
 2. **Check 10-shot kills** in strafe fights: good, or dragging?
 3. **Classes (later):** about 5, each with 3 simple abilities, primary and secondary. One class has no secondary and a somewhat stronger primary. Owner is brainstorming abilities.
 4. **Multiplayer:** wanted, not built.
@@ -55,6 +56,7 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 - `src/bots.ts` bot AI and pathfinding; bots produce the same input as a player
 - `src/view.ts` Three.js rendering
 - `src/audio.ts` synthesized sounds
+- `src/hitsounds.ts` hitmarker and headshot recipes, rendered once at start
 - `src/main.ts` input, HUD, menu, game loop
 - `src/world.ts` map boxes, targets, spawns
 - `index.html` is the source page; `docs/index.html` is the built game

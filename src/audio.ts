@@ -1,11 +1,11 @@
-import { HITS, HEADS, LEVEL, render } from './hitsounds';
+import { HITS, HEAD, LEVEL, render } from './hitsounds';
 
 // Placeholder sounds, synthesised so there is nothing to download. Swap for samples later.
 let ctx: AudioContext | null = null;
 let master: GainNode;
 let hits: GainNode; // hit feedback skips the compressor so gunfire never ducks it
 let noiseBuf: AudioBuffer;
-let hitBufs: AudioBuffer[] = [], headBufs: AudioBuffer[] = [];
+let hitBufs: AudioBuffer[] = [], headBuf: AudioBuffer;
 
 export function initAudio(volume: number) {
   if (ctx) { ctx.resume(); return; }
@@ -25,7 +25,7 @@ export function initAudio(volume: number) {
     return b;
   });
   hitBufs = bake(HITS, LEVEL.hit);
-  headBufs = bake(HEADS, LEVEL.head);
+  headBuf = bake([HEAD], LEVEL.head)[0];
 }
 export const setVolume = (v: number) => { if (ctx) master.gain.value = hits.gain.value = v; };
 
@@ -65,7 +65,7 @@ export const sfx = {
   shot() { noise(0.55, 0.11, 2600 + Math.random() * 500); noise(0.3, 0.03, 4000, 'highpass'); tone(0.6, 0.09, 170, 50, 'triangle'); },
   enemyShot(dist: number) { const v = Math.min(0.35, 2.2 / (dist + 4)); noise(v, 0.09, 2400 - Math.min(1800, dist * 40)); tone(v * 0.7, 0.08, 150, 55, 'triangle'); },
   hit(style: number) { play(hitBufs[style] ?? hitBufs[0]); },
-  head(style: number) { play(headBufs[style] ?? headBufs[0]); },
+  head() { play(headBuf); },
   shieldBreak() { noise(0.45, 0.22, 4500, 'highpass'); tone(0.3, 0.2, 1300, 300, 'sawtooth'); },
   hurt(shielded: boolean) { if (shielded) tone(0.3, 0.07, 900, 600); else { noise(0.35, 0.08, 500); tone(0.3, 0.09, 130, 70); } },
   reload() { noise(0.25, 0.05, 1800, 'bandpass', 0.15); noise(0.3, 0.06, 1200, 'bandpass', 0.8); noise(0.35, 0.04, 2500, 'bandpass', 1.35); },

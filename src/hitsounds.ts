@@ -42,20 +42,16 @@ const scoop = (freq: number, db: number, q = 0.8): Layer => (out, sr) => {
 };
 const grit = (start: number, gain: number, times: number[]): Layer[] => times.map((t, i) => burst(start + t, gain * (1 - i * 0.11), 0.0045, 3300 - i * 320, 1.6));
 
+// First is the default. Faint X is in for now; the owner isn't fully sold on it.
 export const HITS: HitSound[] = [
+  { name: 'Faint X', note: 'Just the edges, the quietest of the three', dur: 0.05, drive: 1, level: 0.48, layers: [burst(0, 1.6, 0.0035, 4300, 1), burst(0.013, 1.1, 0.004, 3500, 1), tone(0, 0.25, 0.007, 380, 200), scoop(1500, 18)] },
   { name: 'Thwack X', note: 'Thwack with the middle removed, split into two light strokes', dur: 0.06, drive: 1.2, level: 0.68, layers: [burst(0, 1.7, 0.0045, 3900, 0.9), tone(0, 0.5, 0.010, 420, 190), burst(0.015, 1.3, 0.005, 3200, 0.9), scoop(1500, 16)] },
   { name: 'Cross', note: 'One stroke falls while one rises, hollow where they meet', dur: 0.055, drive: 1.1, level: 0.68, layers: [burst(0, 1, 0.003, 4400, 0.9), tone(0, 0.5, 0.010, 4300, 700), tone(0, 0.4, 0.010, 600, 3900), scoop(1700, 18)] },
-  { name: 'Faint X', note: 'Just the edges, the quietest of the three', dur: 0.05, drive: 1, level: 0.48, layers: [burst(0, 1.6, 0.0035, 4300, 1), burst(0.013, 1.1, 0.004, 3500, 1), tone(0, 0.25, 0.007, 380, 200), scoop(1500, 18)] },
   { name: 'Thwack', note: 'Meaty slap with some weight under it', dur: 0.075, drive: 2.2, layers: [burst(0, 0.7, 0.002, 4500, 0.8, 'high'), burst(0, 2.2, 0.011, 1700, 0.9), tone(0, 0.7, 0.015, 560, 210)] },
 ];
 
-export const HEADS: HitSound[] = [
-  { name: 'Crack Crunch', note: 'Even blend: the crack up front, grit falling away behind it', dur: 0.14, drive: 2.3, layers: [burst(0, 1.1, 0.006, 3600, 0.8, 'high'), burst(0.008, 1.8, 0.005, 3000, 1.2), ...grit(0.018, 1.6, [0, 0.008, 0.018, 0.031]), tone(0, 0.9, 0.027, 300, 82)] },
-  { name: 'Skull', note: 'Tighter and punchier, aimed at that classic military shooter feel', dur: 0.115, drive: 2.8, layers: [burst(0, 1.3, 0.004, 4000, 0.8, 'high'), burst(0, 1.8, 0.008, 2100, 0.9), ...grit(0.010, 1.7, [0, 0.007, 0.016, 0.026]), tone(0, 1.2, 0.020, 360, 95)] },
-  { name: 'Splinter', note: 'Mostly Crack, with a little grit and a brighter snap', dur: 0.125, drive: 2.2, layers: [burst(0, 1.4, 0.006, 3900, 0.8, 'high'), burst(0.009, 1.9, 0.005, 3100, 1.2), burst(0.021, 1.5, 0.006, 2300, 1.2), ...grit(0.032, 0.9, [0, 0.009, 0.020]), tone(0, 0.8, 0.024, 330, 90)] },
-  { name: 'Crack', note: 'Sharp split with a hard thump, no ring', dur: 0.13, drive: 2.4, layers: [burst(0, 1.1, 0.006, 3600, 0.8, 'high'), burst(0.009, 1.9, 0.005, 3000, 1.2), burst(0.021, 1.6, 0.006, 2300, 1.2), burst(0.036, 1.1, 0.008, 1700, 1.2), tone(0, 0.9, 0.026, 330, 90)] },
-  { name: 'Crunch', note: 'Gritty and heavy, a cluster of small breaks', dur: 0.15, drive: 2.4, layers: [...[0, 0.007, 0.013, 0.022, 0.030, 0.041, 0.055].map((at, i) => burst(at, 2 - i * 0.2, 0.005, 3400 - i * 310, 1.6)), tone(0, 0.8, 0.030, 260, 75)] },
-];
+// Locked in by the owner.
+export const HEAD: HitSound = { name: 'Crack Crunch', note: 'Even blend: the crack up front, grit falling away behind it', dur: 0.14, drive: 2.3, layers: [burst(0, 1.1, 0.006, 3600, 0.8, 'high'), burst(0.008, 1.8, 0.005, 3000, 1.2), ...grit(0.018, 1.6, [0, 0.008, 0.018, 0.031]), tone(0, 0.9, 0.027, 300, 82)] };
 
 export function render(s: HitSound, sr: number, level: number): Float32Array<ArrayBuffer> {
   const out = new Float32Array(Math.ceil(s.dur * sr));
