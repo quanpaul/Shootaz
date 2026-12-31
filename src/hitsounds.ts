@@ -71,4 +71,4 @@ export function render(s: HitSound, sr: number, level: number): Float32Array<Arr
   for (let i = 0; i < out.length; i++) out[i] *= g * Math.min(1, (out.length - i) / fade);
   return out;
 }
-export const LEVEL = { hit: 0.13, head: 0.18 };
+export const LEVEL = { hit: 0.0845, head: 0.117 }; // 35% down from 0.13 / 0.18, owner found hits too loud

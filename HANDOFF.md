@@ -45,7 +45,7 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 ## Open items
 1. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives (Thwack X, Cross, Thwack) are in the menu. Do not use ripped game audio.
 2. **Check 10-shot kills** in strafe fights: good, or dragging?
-3. **Classes (later):** about 5, each with 3 simple abilities, primary and secondary. One class has no secondary and a somewhat stronger primary. Owner is brainstorming abilities.
+3. **Gear economy (replaces classes):** the owner dropped the class idea for a Counter-Strike style system: kills earn points, points buy guns and equipment. Picking from a list of ideas now; only a handful will be built.
 4. **Multiplayer:** wanted, not built.
 5. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.
 6. Smarter bots later if needed.
