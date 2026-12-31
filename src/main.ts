@@ -1,23 +1,25 @@
-import { BRANCHES, gearInfo, gunInfo, MATCH, TICK, VITALS, type GearId, type GunId, type Skill } from './config';
-import { buy, canBuy, clear, createState, emptyInput, eyeHeight, eyePos, gunId, gunOf, height, look, needs, priceOf, step, type Ev, type State } from './sim';
+import { BRANCHES, gearInfo, gunInfo, TICK, VITALS, type GearId, type GunId, type Skill } from './config';
+import { buy, canBuy, clear, createPlayer, createState, emptyInput, eyeHeight, eyePos, gunId, gunOf, height, killLimit, look, needs, priceOf, step, type Ev, type State } from './sim';
 import { createBot, updateBot, type Bot } from './bots';
 import { createView } from './view';
 import { initAudio, setVolume, sfx } from './audio';
 import { HITS } from './hitsounds';
 import { moveFocus, pad, pollPad } from './pad';
-import { MATCH_MAPS, type MapId } from './world';
+import { DUEL_MAPS, MAPS, MATCH_MAPS, type MapId } from './world';
+import { guestFrame, guestInputs, guestTick, host, hostMatch, hostSend, join, leave, net, requestBuy } from './net';
 import { createShop } from './shop';
 import { discover, progress, revealed, setBranches, view as shopView } from './progress';
 
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const canvas = $<HTMLCanvasElement>('game');
 let world: State;
+let attacker = -1;       // who hurt you last, for the direction marker
 let bots: Bot[] = [];
 const view = createView(canvas);
 
 const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, scale: 1, vol: 0.6, padSens: 1, assist: 1, rumble: 1, invert: 0, showAll: 0 };
 Object.assign(settings, { hitFx: 0, soundSet: 0 });
-const choices: Record<string, string> = { mode: 'match', skill: 'normal', bots: '4', map: 'courtyard' };
+const choices: Record<string, string> = { mode: 'match', skill: 'normal', bots: '4', map: 'courtyard', limit: '0' };
 try { Object.assign(choices, JSON.parse(localStorage.getItem('shootaz-match') ?? '{}')); } catch { /* storage unavailable */ }
 try { Object.assign(settings, JSON.parse(localStorage.getItem('shootaz') ?? '{}')); } catch { /* storage unavailable */ }
 // the sound list changed, so an old saved pick would point at the wrong sound
@@ -40,19 +42,35 @@ const save = () => {
     localStorage.setItem('shootaz-binds', JSON.stringify(binds));
   } catch { /* ignore */ }
 };
+let me = 0;                    // which player is you: 0, unless you joined someone else's game
+let ownedSeen = 1;
+const meNow = () => world.players[me];
 function newGame() {
-  document.getElementById('killfeed')!.textContent = '';
-  const n = choices.mode === 'range' ? 0 : +choices.bots;
-  const map = choices.map === 'random' ? MATCH_MAPS[Math.floor(Math.random() * MATCH_MAPS.length)] : choices.map as MapId;
-  world = n ? createState(n, choices.skill as Skill, map) : createState();
-  view.setMap(world.map);
+  if (net.role === 'guest') return; // the host decides
+  $('killfeed').textContent = '';
+  const online = net.role === 'host', range = choices.mode === 'range' && !online, n = range ? 0 : +choices.bots;
+  const pool = n + net.guests().length <= 1 ? DUEL_MAPS : MATCH_MAPS;
+  const map = choices.map === 'random' ? pool[Math.floor(Math.random() * pool.length)] : choices.map as MapId;
+  world = range ? createState() : createState(n, choices.skill as Skill, map, +choices.limit);
+  if (online) world.players[0].name = myName();
   bots = Array.from({ length: n }, (_, i) => createBot(i + 1));
-  (window as any).__game = { world, step, updateBot, bots };
+  setMe(0);
+  if (online) hostMatch(world, { map, skill: choices.skill as Skill, limit: +choices.limit });
+}
+function setMe(id: number) {
+  me = id; ownedSeen = 1; attacker = -1; view.setMe(id); view.setMap(world.map);
+  (window as any).__game = { world, step, updateBot, bots, me, net };
 }
 for (const key of Object.keys(choices)) {
   const el = $<HTMLSelectElement>(key);
   el.value = choices[key];
-  el.onchange = () => { choices[key] = el.value; save(); newGame(); $('play').textContent = 'CLICK TO PLAY'; };
+  if (el.selectedIndex < 0) { el.selectedIndex = 0; choices[key] = el.value; }
+  el.onchange = () => {
+    choices[key] = el.value;
+    // a duel map means a duel, unless you then choose otherwise
+    if (key === 'map' && MAPS[el.value as MapId]?.duel) { choices.bots = net.online ? '0' : '1'; $<HTMLSelectElement>('bots').value = choices.bots; }
+    save(); newGame(); $('play').textContent = 'CLICK TO PLAY';
+  };
 }
 for (const key of ['assist', 'rumble', 'invert']) {
   const el = $<HTMLSelectElement>(key);
@@ -95,6 +113,43 @@ newGame();
 view.resize(settings.scale);
 addEventListener('resize', () => view.resize(settings.scale));
 
+// ---- playing with friends ----
+const nameBox = $<HTMLInputElement>('myName'), codeBox = $<HTMLInputElement>('codeIn');
+try { nameBox.value = localStorage.getItem('shootaz-name') ?? ''; } catch { /* storage unavailable */ }
+const myName = () => { const n = nameBox.value.trim(); return !n || n === 'You' ? 'Player' : n; };
+nameBox.onchange = () => { try { localStorage.setItem('shootaz-name', nameBox.value.trim()); } catch { /* storage unavailable */ } };
+const netStatus = (t: string) => { $('netStatus').textContent = t; };
+function drawNet() {
+  const { role } = net, friends = net.guests();
+  $('netStart').style.display = role === 'off' ? '' : 'none';
+  $('netRoom').style.display = role === 'off' ? 'none' : '';
+  $('roomCode').textContent = net.code;
+  $('copyCode').style.display = role === 'host' ? '' : 'none';
+  $('leaveRoom').textContent = role === 'host' ? 'Close the room' : 'Leave the game';
+  for (const key of ['mode', 'map', 'limit', 'skill', 'bots']) $<HTMLSelectElement>(key).disabled = role === 'guest' || (role === 'host' && key === 'mode');
+  if (role === 'host') netStatus(friends.length ? `Playing with ${friends.map(g => g.name).join(', ')}` : 'Send this code to a friend. They need this same game file, then type the code and press Join.');
+  if (role === 'guest') netStatus('Connected. The host picks the map and settings.');
+}
+const netHooks = {
+  status: netStatus,
+  people() { drawNet(); if (net.role === 'host' && world.players[0].name === 'You') { choices.bots = '0'; $<HTMLSelectElement>('bots').value = '0'; newGame(); } },
+  start(id: number, s: { map: MapId; skill: Skill; limit: number }, roster: [number, string][]) {
+    world = createState(0, s.skill, s.map, s.limit);
+    world.ghost = true; bots = [];
+    world.players = [];
+    for (const [i, name] of roster) world.players[i] = createPlayer(i, name, 0, 0);
+    $('killfeed').textContent = ''; setMe(id); drawNet();
+  },
+  event: (e: Ev) => { handleEvent(e); },
+  ended(reason: string) { showShop(false); if (locked()) document.exitPointerLock(); setPlaying(false); newGame(); drawNet(); netStatus(reason); $('play').textContent = 'CLICK TO PLAY'; },
+};
+$('hostRoom').onclick = () => { initAudio(settings.vol); host(netHooks, () => world); };
+$('joinRoom').onclick = () => { initAudio(settings.vol); if (codeBox.value.trim().length < 5) { netStatus('Type the 5-letter code from your friend.'); codeBox.focus(); return; } join(netHooks, codeBox.value, myName(), () => world); };
+codeBox.onkeydown = e => { if (e.key === 'Enter') $('joinRoom').click(); };
+$('leaveRoom').onclick = () => { leave(); newGame(); drawNet(); netStatus(''); };
+$('copyCode').onclick = async () => { let ok = true; try { await navigator.clipboard.writeText(net.code); } catch { ok = false; } $('copyCode').textContent = ok ? 'Copied' : net.code; setTimeout(() => { $('copyCode').textContent = 'Copy code'; }, 1500); };
+addEventListener('pagehide', () => { if (net.online) leave(); });
+
 let playing = false, shopOpen = false;
 const locked = () => document.pointerLockElement === canvas;
 const keys = new Set<string>();
@@ -132,12 +187,27 @@ function toggleShop() {
 }
 const shop = createShop($('shop'), (id: GunId | GearId) => {
   // mysteries can't be bought blind, and the target range only stocks what you have already found
-  const before = shop.hidden();
-  const why = before.has(id) ? shop.howToReveal(id) + (world.range ? ' in a match' : '') : buy(world, world.players[0], id);
+  const say = () => {
+    if (shop.hidden().has(id)) return shop.howToReveal(id) + (world.range ? ' in a match' : '');
+    if (net.role !== 'guest') return buy(world, meNow(), id);
+    // a guest checks on a copy for an instant answer, and the host makes it real
+    const no = buy({ ...world, events: [] }, structuredClone(meNow()), id);
+    if (!no) requestBuy(id);
+    return no;
+  };
+  const why = say();
   shop.message = why; why ? sfx.deny() : sfx.buy();
-  if (!why && !world.range && discover(id)) { if (before.size) { sfx.reveal(); shop.celebrate(before); } drawProgress(); }
   if (why) setTimeout(() => { if (shop.message === why) shop.message = ''; }, 1600);
 });
+// a newly owned gun may reveal its branch
+function checkDiscoveries() {
+  const owned = meNow().owned;
+  if (owned.length === ownedSeen) return;
+  ownedSeen = owned.length;
+  if (world.range) return;
+  const before = shop.hidden();
+  if (owned.map(discover).some(Boolean)) { if (before.size) { sfx.reveal(); shop.celebrate(before); } drawProgress(); }
+}
 $('closeShop').onclick = toggleShop;
 function drawProgress() { $('found').textContent = `${progress.branches.length} of ${BRANCHES.length} branches discovered`; }
 const showAll = $<HTMLInputElement>('showAll');
@@ -220,7 +290,7 @@ function nudge(el: HTMLSelectElement | HTMLInputElement, by: number, wrapRound: 
   } else { by > 0 ? el.stepUp() : el.stepDown(); el.dispatchEvent(new Event('input')); }
 }
 function padGame() {
-  const me = world.players[0];
+  const me = meNow();
   if (pad.pressed('menu')) { if (locked()) document.exitPointerLock(); setPlaying(false); return; }
   if (pad.pressed('view') || pad.pressed('up')) { toggleShop(); return; }
   if (pad.pressed('a')) { queued.add('jump'); padCrouch = false; }
@@ -242,7 +312,7 @@ function padGame() {
 let assistOn: object | null = null, lastYaw = 0, lastPitch = 0, pullYaw = 0, pullPitch = 0;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 function padLook(dt: number) {
-  const me = world.players[0], g = gunOf(me);
+  const me = meNow(), g = gunOf(me);
   const mag = Math.min(1, Math.hypot(pad.lookX, pad.lookY)), curve = mag ? Math.pow(mag, 1.8) / mag : 0;
   turnBoost = Math.abs(pad.lookX) > 0.95 ? Math.min(1, turnBoost + dt * 4) : 0;
   const zoom = 1 - me.ads * (1 - (1 - g.zoom) * settings.adsSens * 0.8);
@@ -258,8 +328,8 @@ function padLook(dt: number) {
       const off = Math.max(0, Math.hypot(wrap(yaw - me.yaw - me.recoilYaw), pitch - me.pitch - me.recoilPitch) - 0.35 / d);
       if (off < bestOff && clear(e, [b.x, b.y + h, b.z], world.zones)) { best = b; bestOff = off; by = yaw; bp = pitch; }
     };
-    for (const p of world.players) if (p !== me) consider(p, height(p) * 0.62);
-    for (const p of world.decoys) if (p.decoyOf !== 0) consider(p, 1.1);
+    for (const p of world.players) if (p !== me && !p.gone) consider(p, height(p) * 0.62);
+    for (const p of world.decoys) if (p.decoyOf !== me.id) consider(p, 1.1);
     for (const t of world.targets) consider(t, 1.1);
     if (best) {
       slow = 1 - 0.5 * (1 - bestOff / 0.09);
@@ -282,6 +352,7 @@ const label = (a: keyof typeof PAD_KEYS) => pad.active ? pad.label(PAD_KEYS[a]) 
 const input = emptyInput();
 const held = (a: Action) => binds[a].some(c => keys.has(c));
 function readInput() {
+  if (!playing) { Object.assign(input, emptyInput()); return; } // online, the match carries on behind the menu
   const p = pad.active, quiet = shopOpen; // while shopping you can walk, but not fight
   input.forward = +held('forward') - +held('back') || (p && !quiet ? -pad.moveY : 0);
   input.right = +held('right') - +held('left') || (p && !quiet ? pad.moveX : 0);
@@ -300,20 +371,21 @@ function readInput() {
 
 const gearNames = Object.fromEntries((['frag', 'flash', 'smoke', 'plate', 'knife', 'grapple', 'impulse', 'wall', 'decoy', 'molotov', 'hole', 'swap', 'pad'] as GearId[]).map(g => [g, gearInfo(g).name])) as Record<GearId, string>;
 let hitN = 0, headN = 0; // hits landed this tick, so a shotgun blast makes one sound
-let hitT = 0, feedT = 0, hurtT = 0, stepDist = 0, attacker = -1;
+let hitT = 0, feedT = 0, hurtT = 0, stepDist = 0;
 const feed = (text: string, time = 1) => { feedT = time; $('feed').textContent = text; };
 function addKill(by: number, victim: number, head: boolean, cause: GunId | GearId) {
-  const row = document.createElement('div');
+  const row = document.createElement('div'), called = (i: number) => i === me ? 'You' : world.players[i]?.name ?? '';
   const how = cause in gearNames ? gearNames[cause as GearId] : gunInfo(cause as GunId).name;
-  row.textContent = by === victim ? `${world.players[by].name}  ▸  own ${how}` : `${world.players[by].name}  ${head ? '⌖ ' : ''}${how} ▸  ${world.players[victim].name}`;
-  if (by === 0 || victim === 0) row.className = 'me';
+  row.textContent = by === victim ? `${called(by)}  ▸  own ${how}` : `${called(by)}  ${head ? '⌖ ' : ''}${how} ▸  ${called(victim)}`;
+  if (by === me || victim === me) row.className = 'me';
   const list = $('killfeed');
   list.append(row);
   while (list.children.length > 5) list.firstChild!.remove();
   setTimeout(() => row.remove(), 6000);
 }
 function handleEvent(e: Ev) {
-  const me = world.players[0], who = world.players[e.p], mine = e.p === 0;
+  const me = meNow(), who = world.players[e.p], mine = e.p === me.id;
+  if (!who) return;
   const far = (at: number[]) => Math.hypot(at[0] - me.x, at[1] - me.y, at[2] - me.z);
   if (e.type === 'shot') {
     if (mine && !e.echo) {
@@ -326,20 +398,20 @@ function handleEvent(e: Ev) {
       view.shot(e.segs, e.gun, 0, false, from);
     }
   } else if (e.type === 'hurt') {
-    if (e.victim === 0) { hurtT = 0.5; attacker = mine ? -1 : e.p; sfx.hurt(e.shielded); rumble(0.5, 0.6, 90); }
+    if (e.victim === me.id) { hurtT = 0.5; attacker = mine ? -1 : e.p; sfx.hurt(e.shielded); rumble(0.5, 0.6, 90); }
     else if (mine) { hitN++; if (e.head) headN++; $('hitm').style.color = e.head ? '#ffd257' : e.shielded ? '#6fd8ff' : '#fff'; }
-    if (e.victim > 0 || e.decoy >= 0) view.flashActor(e.decoy >= 0 ? e.decoy : e.victim, e.shielded);
+    if ((e.victim >= 0 && e.victim !== me.id) || e.decoy >= 0) view.flashActor(e.decoy >= 0 ? e.decoy : e.victim, e.shielded);
   } else if (e.type === 'boom') {
     const d = far(e.at);
     view.boom(e.kind, e.at); sfx.boom(e.kind, d);
     if (d < 9 && e.kind !== 'smoke') rumble(1 - d / 10, 0.5, 180);
   } else if (e.type === 'kill') {
     if (e.victim >= 0) addKill(e.p, e.victim, e.head, e.with);
-    if (mine && e.victim !== 0) {
+    if (mine && e.victim !== me.id) {
       hitT = 0.25; $('hitm').style.color = '#ff4b3e';
       feed((e.head ? 'HEADSHOT' : 'DOWN') + (e.victim >= 0 ? `  ${world.players[e.victim].name}  +${e.points}` : ''));
-    } else if (e.victim === 0) feed(mine ? 'That one was on you' : `${who.name} took you down`, 2.4);
-  } else if (e.type === 'shieldBreak') { if (mine || e.victim === 0) sfx.shieldBreak(); }
+    } else if (e.victim === me.id) feed(mine ? 'That one was on you' : `${who.name} took you down`, 2.4);
+  } else if (e.type === 'shieldBreak') { if (mine || e.victim === me.id) sfx.shieldBreak(); }
   else if (mine) {
     if (e.type === 'land') { sfx.land(e.speed); view.land(e.speed); }
     else if (e.type === 'spawn') { hurtT = 0; padCrouch = padSprint = false; }
@@ -377,6 +449,37 @@ const shownOpacity: Record<string, string> = {};
 function setOpacity(id: string, v: number) { const t = v.toFixed(2); if (shownOpacity[id] !== t) { shownOpacity[id] = t; $<HTMLElement>(id).style.opacity = t; } }
 const cross = Array.from($('cross').children) as HTMLElement[];
 let last = performance.now(), acc = 0, hudCache = '';
+function advance(dt: number) {
+  acc += dt;
+  while (acc >= TICK) {
+    acc -= TICK;
+    const me = meNow();
+    readInput();
+    if (net.role === 'guest') guestTick(world, input);
+    else step(world, world.players.map(p => p.id === 0 ? input : bots[p.id - 1] ? updateBot(world, bots[p.id - 1], TICK) : guestInputs(p.id)));
+    queued.clear(); fireQ = false; swapQ = 0;
+    if (net.role === 'host') hostSend(world);
+    for (const e of world.events) handleEvent(e);
+    hitSounds();
+    world.events.length = 0;
+    if (me.grounded && !me.sliding && me.dead <= 0) {
+      stepDist += Math.hypot(me.x - me.px, me.z - me.pz);
+      if (stepDist > (me.sprinting ? 2.4 : 2)) { stepDist = 0; sfx.step(); }
+    }
+    // a finished match starts over once the result has been shown
+    if (world.winner >= 0 && world.over <= 0) newGame();
+  }
+}
+// Browsers stop drawing hidden tabs. If the host switches tabs, this keeps the match running for everyone else.
+try {
+  const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 16)'], { type: 'text/javascript' })));
+  w.onmessage = () => {
+    if (!document.hidden || !net.online) return;
+    const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
+    keys.clear(); mouse.fill(false); advance(dt);
+    if (net.role === 'guest') guestFrame(world, dt);
+  };
+} catch { /* no workers here: the match simply waits while the tab is hidden */ }
 function loop(now: number) {
   requestAnimationFrame(loop);
   const ms = now - last; last = now;
@@ -389,33 +492,18 @@ function loop(now: number) {
   if (pad.active) playing && !shopOpen ? padGame() : padMenu(dt);
 
   // Mouse look is applied every rendered frame, not on the sim tick, for the lowest latency.
-  const me = world.players[0];
+  const me = meNow();
   const zoomSens = 1 - me.ads * (1 - (1 - gunOf(me).zoom) * settings.adsSens);
   const sens = settings.sens * 0.022 * Math.PI / 180 * zoomSens;
   look(me, -dx * sens, -dy * sens);
   frameDX = dx; frameDY = dy; dx = dy = 0;
   if (pad.active && playing && !shopOpen) padLook(dt);
 
-  if (playing) {
-    acc += dt;
-    while (acc >= TICK) {
-      readInput();
-      step(world, [input, ...bots.map(b => updateBot(world, b, TICK))]);
-      queued.clear(); fireQ = false; swapQ = 0;
-      for (const e of world.events) handleEvent(e);
-      hitSounds();
-      world.events.length = 0;
-      if (me.grounded && !me.sliding) {
-        stepDist += Math.hypot(me.x - me.px, me.z - me.pz);
-        if (stepDist > (me.sprinting ? 2.4 : 2)) { stepDist = 0; sfx.step(); }
-      }
-      // a finished match starts over once the result has been shown
-      if (world.winner >= 0 && world.over <= 0) newGame();
-      acc -= TICK;
-    }
-  }
-  const s = world.players[0];
-  view.frame(world, playing ? acc / TICK : 1, dt, settings.fov, eyeHeight(s), frameDX, frameDY, input.lean < 0 && !s.sliding ? -1 : 1);
+  if (playing || net.online) advance(dt);
+  if (net.role === 'guest') guestFrame(world, dt);
+  checkDiscoveries();
+  const s = meNow();
+  view.frame(world, playing || net.online ? acc / TICK : 1, dt, settings.fov, eyeHeight(s), frameDX, frameDY, input.lean < 0 && !s.sliding ? -1 : 1, net.nudge);
 
   hitT -= dt; feedT -= dt;
   $('hitm').style.opacity = hitT > 0 ? '1' : '0';
@@ -441,10 +529,11 @@ function loop(now: number) {
   $<HTMLElement>('sbar').style.width = `${100 * s.shield / (s.plate ? VITALS.shield * 2 : VITALS.shield)}%`;
   $<HTMLElement>('hbar').style.width = `${100 * s.health / VITALS.health}%`;
   const acc100 = s.shots ? Math.round(100 * s.hits / s.shots) : 0;
-  const board = bots.length
-    ? `First to ${MATCH.killsToWin}\n` + [...world.players].sort((a, b) => b.kills - a.kills).map(p => `${p.name}  ${p.kills} / ${p.deaths}`).join('\n')
+  const called = (p: { id: number; name: string }) => p.id === s.id ? 'You' : p.name;
+  const board = !world.range
+    ? `First to ${killLimit(world)}\n` + world.players.filter(p => !p.gone).sort((a, b) => b.kills - a.kills).map(p => `${called(p)}  ${p.kills} / ${p.deaths}`).join('\n') + (net.role === 'guest' ? `\nPing ${Math.round(net.ping / 5) * 5} ms` : '')
     : `Down: ${s.kills} · Accuracy: ${acc100}%`;
-  const banner = world.winner >= 0 ? (world.winner === 0 ? 'YOU WIN' : `${world.players[world.winner].name} WINS`) : s.dead > 0 ? `Respawning in ${Math.ceil(s.dead)}\n${label('shop')} for the shop` : '';
+  const banner = world.winner >= 0 ? (world.winner === s.id ? 'YOU WIN' : `${world.players[world.winner]?.name} WINS`) : s.dead > 0 ? `Respawning in ${Math.ceil(s.dead)}\n${label('shop')} for the shop` : '';
   // screen overlays
   const e = eyePos(s);
   const inSmoke = world.zones.some(z => z.kind === 'smoke' && z.t < 10.7 && z.t > 0.5 && Math.hypot(e[0] - z.x, e[1] - z.y, e[2] - z.z) < z.r * 0.95);
@@ -475,4 +564,5 @@ function loop(now: number) {
   }
   if (shopOpen) shop.update(world, s, label('shop'));
 }
+drawNet();
 requestAnimationFrame(loop);

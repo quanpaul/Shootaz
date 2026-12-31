@@ -6,10 +6,11 @@ export interface GameMap {
   goals: [number, number][];                       // extra places bots like to head for
   floor: [x: number, z: number, w: number, d: number, color: number]; sky: number;
   paint?: Paint[];                                 // coloured floor areas, only for looks
+  duel?: boolean;                                  // built for two players
   cap: number;                                     // feet can't go higher than this, so nobody perches on a wall
 }
 export type Paint = [x: number, z: number, w: number, d: number, color: number];
-export type MapId = 'courtyard' | 'blockhouse' | 'crown' | 'range';
+export type MapId = 'courtyard' | 'blockhouse' | 'crown' | 'lanes' | 'high' | 'range';
 
 // x, z are the centre; y is the bottom.
 const box = (x: number, z: number, w: number, d: number, h: number, color: number, y = 0): Box =>
@@ -93,6 +94,33 @@ function crown(): GameMap {
   };
 }
 
+// ---- 1v1 maps: the same from both ends, and neither spawn can see the other ----
+const turn2 = (list: Plan[]) => list.flatMap(([x, z, w, d, h, c]) => [box(x, z, w, d, h, c), box(-x, -z, w, d, h, c)]);
+const spawn2 = (list: [number, number][]) => list.flatMap(([x, z]): [number, number][] => [[x, z], [-x, -z]]);
+
+function lanes(): GameMap {
+  const H = 4.6, RED = 0xc9573f, BLUE = 0x4a7fc9, PALE = 0xd6d2c8, WOOD = 0x8a5f3a, STONE = 0xa89a86;
+  // left half red, right half blue, so you know which end you're at
+  const sides = turn2([[-10, 0, 0.8, 5, H, 0], [-6, -4.2, 0.8, 4.2, H, 0], [-5.4, 4.6, 5, 0.8, H, 0], [-1.4, -6.2, 0.8, 2.4, H, 0]]).map(b => ({ ...b, color: b.min[0] + b.max[0] < 0 ? RED : BLUE }));
+  return {
+    id: 'lanes', name: 'Three Lanes', duel: true, sky: 0xa9d2ec, floor: [0, 0, 30, 18, 0x9a9d92], cap: 3.2, paint: [[-11.5, 0, 6, 17.6, 0xb98a7c], [11.5, 0, 6, 17.6, 0x7f97b5]],
+    boxes: [box(0, 0, 6, 3.4, H, PALE), ...sides, ...turn2([[-2.2, 7.6, 2, 1, 1.2, STONE], [-10.4, 6.4, 1.6, 1.6, 1, WOOD]]), ...edge(30, 18, 6, 0x7b8290)],
+    spawns: spawn2([[-13, 0], [-13.5, 7.5], [-13.5, -7.5]]), targets: [], goals: spawn2([[-8, 7], [0, 5.5], [-8, -7]]),
+  };
+}
+function high(): GameMap {
+  const H = 5.4, STONE = 0x9aa2b5, DARK = 0x6d7488, TEAL = 0x3f9d96, WOOD = 0x8a5f3a, T = 0.6;
+  const stairs: Box[] = [];
+  for (let i = 0; i < 6; i++) for (const k of [1, -1]) stairs.push(climb(k * (3.75 - i * 0.5), k * -5, 0.5, 2, 0.325 * (i + 1), TEAL));
+  for (const k of [1, -1]) stairs.push(climb(k * -0.25, k * -5, 2, 2, 1.95, TEAL));
+  return {
+    id: 'high', name: 'High Ground', duel: true, sky: 0xe9cfae, floor: [0, 0, 28, 28, 0x8a8f86], cap: 4,
+    boxes: [climb(0, 0, 8, 8, 1.95, TEAL), box(0, 0, 2.4, 2.4, 7, DARK), ...stairs,
+      ...turn4([[-8.2, -5, T, 7, H, STONE], [-5.6, -10, 5, T, H, STONE], [9.8, -9.8, 1.8, 1.8, 1, WOOD]]), ...turn2([[8, 3.6, T, 5, H, DARK]]), ...edge(28, 28, 6.4, DARK)],
+    spawns: spawn2([[-12, -12], [-12.8, 3], [3, -12.8]]), targets: [], goals: spawn2([[2.8, 2.8], [-6.4, 7], [12, -11]]),
+  };
+}
+
 // ---- the original test yard, now only the target range ----
 const range = (): GameMap => ({
   id: 'range', name: 'Target range', sky: 0x9fc4e8, floor: [0, -5, 60, 70, 0x767d72], cap: 50, targets: TARGETS, goals: [],
@@ -116,5 +144,6 @@ const range = (): GameMap => ({
 ],
 });
 
-export const MAPS: Record<MapId, GameMap> = { courtyard: courtyard(), blockhouse: blockhouse(), crown: crown(), range: range() };
+export const MAPS: Record<MapId, GameMap> = { courtyard: courtyard(), blockhouse: blockhouse(), crown: crown(), lanes: lanes(), high: high(), range: range() };
 export const MATCH_MAPS: MapId[] = ['courtyard', 'blockhouse', 'crown'];
+export const DUEL_MAPS: MapId[] = ['lanes', 'high'];

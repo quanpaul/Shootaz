@@ -1,6 +1,6 @@
 # Shootaz handoff
 
-Written 30 Dec 2026, updated the same day after Prototype 9.
+Written 30 Dec 2026, updated the same day after Prototype 10.
 
 ## The goal
 A browser first-person shooter where movement, aim and gunplay are the main draw. Easy to pick up, fast but not overwhelming, and shared with friends and colleagues by link.
@@ -13,12 +13,14 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 - All work is on branch `prototype-1`. `main` only has the initial commit.
 - The owner plays by opening `docs/index.html` (sent to them as `Shootaz.html`). GitHub Pages was suggested but not confirmed set up.
 - Owner's frame rate: about 165 FPS average, 6.3 ms worst on build 1; still 165 on build 3.
-- **Build 6 (shop, guns, equipment, controllers)** got a "very nice" but no detailed notes. Owner playtested build 7 (mystery shop): "looking good". Build 8 (three maps): enjoyed, no favourite map yet, but Normal bots were far too strong and the VX-9 fired too fast; both changed in build 9, **which has not had owner feedback yet.** Build 5 got a brief "I like it so far"; whether the low bloom is too strong is still open.
+- **Build 6 (shop, guns, equipment, controllers)** got a "very nice" but no detailed notes. Owner playtested build 7 (mystery shop): "looking good". Build 8 (three maps): enjoyed, no favourite map yet, but Normal bots were far too strong and the VX-9 fired too fast; both changed in build 9. **Builds 9 and 10 (multiplayer, duel maps) have not had owner feedback yet.** Build 5 got a brief "I like it so far"; whether the low bloom is too strong is still open.
 
 ## What's in the game
 - Sprint, crouch, slide, slide-hop, air strafing, mantle, Q / E lean
 - 100 health + 50 shield, both recover automatically
-- Free-for-all vs 1 to 5 bots (Easy / Normal / Hard), first to 20, on Courtyard, Blockhouse or The Crown (or a random one each match); the original test yard is now only the target range
+- Free-for-all vs 1 to 5 bots (Easy / Normal / Hard), on Courtyard, Blockhouse or The Crown, plus two 1v1 maps, Three Lanes and High Ground (or a random one each match); the original test yard is now only the target range
+- Match length is a menu setting; automatic is first to 10 for two players, 20 otherwise
+- **Multiplayer:** one player hosts and gets a 5-letter room code, friends open the same file and type it in. Up to 8 players, bots optional, people can join or leave mid-match
 - Shop with 16 guns in four branches plus the free VX-9, and 13 pieces of equipment
 - Bots buy guns, switch by distance, and throw frag, flash, smoke, molotov and black hole; they also use decoys and plates
 - Xbox and PlayStation controllers: play, menus, shop, vibration, optional aim assist, button names on screen
@@ -60,17 +62,19 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 - **Bot aim:** the wobble grows up close and bots trail a moving target (`error` and `lag` in `SKILL`). Before this, the tighter maps made them much deadlier and strafing didn't help.
 - **VX-9:** owner wanted a slower fire rate with more damage per shot. Kill time was kept about the same.
 - **Lean works while sprinting** (owner's request), but not while sliding.
+- **Multiplayer by direct browser connection, not a server on the owner's laptop:** nothing to install, no router setup, free. The host's game is the authority. Guests predict their own movement and shots, see others 83 ms in the past, and their shots are judged by what was on their screen (up to 0.4 s back).
+- **1v1 maps:** owner picked Three Lanes and High Ground from the drafts in `design/duels.js`.
 - **Performance beats looks:** owner is happy to simplify models and graphics for speed.
 - **Sprint-aim slowdown:** keep for now, might go later.
 
 ## Open items
 1. **Accounts:** tabled by the owner (not ready for Supabase yet). Plan if it comes back: hosting plus an account service, emailed code instead of a password, guest play kept. `src/progress.ts` holds the object to sync.
-2. **Owner notes still wanted on builds 6 to 8.** Ask about prices, favourite and least favourite guns, and controller feel.
+2. **Owner notes still wanted on builds 6 to 10.** Ask about prices, favourite and least favourite guns, and controller feel.
 3. **Balance to watch:** on the old open yard, bots did best with the Overheater and barely used the Kickback Shotgun. On the new, tighter maps the Kickback is now among their top guns. Bots are not people, so confirm by playing.
 4. **Map feedback.** Bot matches (clean 1v1 kills / kills over 20 m / seconds from spawn to first fight): Courtyard 49 / 5% / 4.0, Blockhouse 54 / 1% / 4.5, The Crown 52 / 3% / 4.3; old yard 38 / 53% / 2.0. Expect a few points of noise.
-5. **1v1 maps:** four drafts in `design/duels.js` (Three Lanes, Switchback, The Loop, High Ground), waiting for the owner's picks. Duels to 20 kills took bots about 6 minutes, so first to 10 was suggested.
+5. **Multiplayer over the real internet is untested.** It was only tested between browsers on one machine with fake lag. First thing to ask the owner.
 6. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives are in the menu. Do not use ripped game audio.
-7. **Multiplayer:** wanted, not built.
+7. **Multiplayer, later:** a relay (TURN) server for people whose networks block direct connections, a web link instead of sending the file, and a dedicated server if hosts' advantage or cheating ever matters.
 8. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.
 
 ## Code map
@@ -81,6 +85,7 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 - `src/models.ts` gun models, each merged into one mesh
 - `src/audio.ts` synthesized sounds, `src/hitsounds.ts` hitmarker and headshot recipes
 - `src/pad.ts` controllers, `src/shop.ts` buy screen, `src/icons.ts` shop pictures, `src/progress.ts` saved discoveries
+- `src/net.ts` multiplayer: rooms, sending inputs and snapshots, prediction, interpolation. Bump `VERSION` whenever a change makes old and new builds incompatible
 - `src/main.ts` input, HUD, menu, game loop
 - `src/world.ts` the maps: boxes, spawns, colours, targets
 - `tests/sim.test.mts` checks every gun, item, shop rule and map
@@ -89,7 +94,7 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 `npm install`, `npm run dev`, `npm test`, `npm run build`. Commit the rebuilt `docs/index.html` with source changes.
 
 ## Known gaps
-- Multiplayer needs more than a server: view angles are changed outside the input struct (`look()` and controller aim in `main.ts`, direct yaw/pitch writes in `bots.ts`), so move them into `Input`. It also needs an authoritative server, prediction and lag compensation. WebRTC data channels were the suggested transport.
+- Multiplayer: PeerJS's free server introduces players and has no uptime promise; there is no relay, so some strict networks can't connect. Testing helpers: set `shootaz-lag` (`{"ms":60,"jitter":25}`) or `shootaz-broker` in localStorage. Hosts could cheat; fine among friends.
 - Other players' lean is not drawn (bots don't lean today).
 - Bots use stairs and drop off edges, but don't jump onto crates.
 - Headless Chrome has no GPU, so frame rate has to come from the owner's machine.

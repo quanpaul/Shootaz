@@ -1,9 +1,9 @@
 // Run with: npm test. Checks every gun and piece of equipment in the pure game logic.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buy, clear, createState, emptyInput, step, type Player, type State } from '../src/sim.ts';
+import { addPlayer, buy, clear, createState, emptyInput, killLimit, removePlayer, step, type Player, type State } from '../src/sim.ts';
 import { createBot, updateBot } from '../src/bots.ts';
-import { MAPS, MATCH_MAPS } from '../src/world.ts';
+import { DUEL_MAPS, MAPS, MATCH_MAPS } from '../src/world.ts';
 import { ECON, GEAR, GUNS, gunInfo, type GearId, type GunId } from '../src/config.ts';
 
 function arena(dist = 6) {
@@ -98,7 +98,7 @@ test('guns and unused equipment survive death, points are paid', () => {
   assert.ok(a.me.dead <= 0); assert.deepEqual(a.me.slots, ['vx9', 'lmg']); assert.equal(a.me.ammo[1], 90); assert.equal(a.me.gear[0]!.id, 'frag');
 });
 
-for (const id of MATCH_MAPS) test(`${id}: spawns are clear, connected and hidden from each other`, () => {
+for (const id of [...MATCH_MAPS, ...DUEL_MAPS]) test(`${id}: spawns are clear, connected and hidden from each other`, () => {
   const m = MAPS[id], [fx, fz, w, d] = m.floor, r = 0.4;
   const solid = (x: number, z: number) => Math.abs(x - fx) > w / 2 - r || Math.abs(z - fz) > d / 2 - r || m.boxes.some(b => x + r > b.min[0] && x - r < b.max[0] && z + r > b.min[2] && z - r < b.max[2]);
   for (const [x, z] of m.spawns) assert.ok(!solid(x, z), `spawn ${x},${z}`);
@@ -127,4 +127,34 @@ test('bots reach the top of The Crown', () => {
 test('leaning works while sprinting', () => {
   const a = arena(30); Object.assign(a.inp[0], { forward: 1, sprint: true, lean: 1 }); a.run(0.5);
   assert.ok(a.me.sprinting && a.me.lean === 1, `sprinting ${a.me.sprinting}, lean ${a.me.lean}`);
+});
+
+test('duel maps: the two starting spots cannot see each other', () => {
+  for (const id of DUEL_MAPS) { const w = createState(1, 'normal', id), [a, b] = w.players; assert.ok(!clear([a.x, 1.65, a.z], [b.x, 1.65, b.z]), id); }
+});
+test('match length: 10 for two players, 20 for more, or whatever was chosen', () => {
+  const w = createState(1); assert.equal(killLimit(w), 10);
+  addPlayer(w, 'Friend'); assert.equal(killLimit(w), 20);
+  removePlayer(w, 2); assert.equal(killLimit(w), 10); assert.equal(addPlayer(w, 'Back').id, 2);
+  assert.equal(killLimit(createState(4, 'normal', 'crown', 5)), 5);
+});
+test('a guest is judged by what was on their screen', () => {
+  const shot = (seen: boolean) => {
+    const a = arena(8); let k = 0;
+    // the enemy runs sideways; the guest aims where they were 20 ticks ago
+    a.run(1, i => { a.foe.x = -4 + i * 0.05; k = i; });
+    const past = -4 + (k - 20) * 0.05, yaw = Math.atan2(-(past - a.me.x), 8);
+    a.me.ads = 1; a.inp[0].ads = true;
+    Object.assign(a.inp[0], { fire: true, aim: [yaw, -0.06, 0, 0], seen: seen ? a.w.tick - 20 : undefined });
+    const x = a.foe.x; a.run(1 / 120); assert.equal(a.foe.x, x, 'nobody is left out of place');
+    return a.has('hurt');
+  };
+  assert.equal(shot(true), true); assert.equal(shot(false), false);
+});
+test('players on other computers move only when their inputs arrive', () => {
+  const w = createState(0, 'normal', 'courtyard'), g = addPlayer(w, 'Guest'), go = { ...emptyInput(), forward: 1 }, x = g.x, z = g.z;
+  step(w, [emptyInput(), []]); assert.deepEqual([g.x, g.z], [x, z]);
+  for (let i = 0; i < 20; i++) step(w, [emptyInput(), [go]]);
+  const one = Math.hypot(g.x - x, g.z - z), before = [g.x, g.z]; step(w, [emptyInput(), [go, go]]);
+  assert.ok(one > 0.5 && Math.hypot(g.x - before[0], g.z - before[1]) > 0.08);
 });

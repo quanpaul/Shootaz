@@ -72,6 +72,9 @@
   .card.new{animation:reveal .7s backwards} @keyframes reveal{0%{filter:brightness(0);transform:scale(.94)}45%{filter:brightness(2.6);transform:scale(1.05)}100%{filter:none;transform:none}}
   @media(prefers-reduced-motion:reduce){.card.new{animation:none}}
   button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,.card:focus{outline:3px solid #fff;outline-offset:1px}
+  #friends{background:#1a202bcc;border-radius:8px;padding:10px 14px;margin:14px 0;font-size:14px} #friends input{background:#222834;color:#fff;border:1px solid #556;border-radius:4px;padding:7px 9px;font-size:14px;min-width:0;user-select:text}
+  #joinRow,#codeRow{display:flex;gap:8px;align-items:center} #joinRow input{flex:1;text-transform:uppercase;letter-spacing:2px} #joinRow button,#codeRow button{width:120px} #roomCode{flex:1;font-size:30px;font-weight:800;letter-spacing:6px;color:#ffd257;user-select:text}
+  select:disabled{opacity:.45}
   .keys{font-size:13px;line-height:1.7;opacity:.8}
 </style>
 </head>
@@ -101,12 +104,19 @@
   <div id="guns"></div><h3>Equipment (carry two)</h3><div id="gear"></div>
 </div></div>
 <div id="menu"><div id="panel">
-  <h1>SHOOTAZ</h1><div class="keys">Prototype 9: slower, harder-hitting VX-9 and fairer bots</div>
+  <h1>SHOOTAZ</h1><div class="keys">Prototype 10: play with friends</div>
   <button id="play">CLICK TO PLAY</button>
   <label>Mode <select id="mode"><option value="match">Deathmatch vs bots</option><option value="range">Target range</option></select></label>
-  <label>Map <select id="map"><option value="courtyard">Courtyard</option><option value="blockhouse">Blockhouse</option><option value="crown">The Crown</option><option value="random">Random each match</option></select></label>
+  <label>Map <select id="map"><option value="courtyard">Courtyard</option><option value="blockhouse">Blockhouse</option><option value="crown">The Crown</option><option value="lanes">Three Lanes (1v1)</option><option value="high">High Ground (1v1)</option><option value="random">Random each match</option></select></label>
+  <label>First to <select id="limit"><option value="0">Auto (1v1: 10, else 20)</option><option value="5">5 kills</option><option value="10">10 kills</option><option value="15">15 kills</option><option value="20">20 kills</option><option value="30">30 kills</option><option value="50">50 kills</option></select></label>
   <label>Bot skill <select id="skill"><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select></label>
-  <label>Bots <select id="bots"><option value="1">1 (duel)</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+  <label>Bots <select id="bots"><option value="0">None</option><option value="1">1 (1v1)</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+  <div id="friends"><b>Play with friends</b>
+    <div id="netStart"><label>Your name <input type="text" id="myName" maxlength="14" placeholder="Player" autocomplete="off"></label>
+      <button class="alt" id="hostRoom">Host a game</button>
+      <div id="joinRow"><input type="text" id="codeIn" maxlength="5" placeholder="Room code" aria-label="Room code" autocomplete="off"><button class="alt" id="joinRoom">Join</button></div></div>
+    <div id="netRoom" style="display:none"><div id="codeRow"><span id="roomCode"></span><button class="alt" id="copyCode">Copy code</button></div><button class="alt" id="leaveRoom">Close the room</button></div>
+    <div class="keys" id="netStatus" aria-live="polite"></div></div>
   <details open id="help"><summary>Controls</summary>
   <div class="keys"><b>Keyboard:</b> WASD move · Shift sprint · Space jump · C crouch · R reload · B shop<br><b>Mouse:</b> left fires · right aims</div></details>
   <details><summary>More controls</summary>

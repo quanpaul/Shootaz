@@ -90,7 +90,7 @@ export function createView(canvas: HTMLCanvasElement) {
     });
   };
 
-  const teamColors = [0xe07a2f, 0x3f7fe0, 0x8b4fd6, 0x2fa56a, 0xd9588f, 0x2bb3c4].map(lambert);
+  const teamColors = [0xe07a2f, 0x3f7fe0, 0x8b4fd6, 0x2fa56a, 0xd9588f, 0x2bb3c4, 0xe3c23c, 0xc94f4f].map(lambert);
   const gunMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const shieldFlash = new THREE.MeshBasicMaterial({ color: 0x7fe4ff }), hurtFlash = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const actors: { g: THREE.Group; body: THREE.Mesh; head: THREE.Mesh; gun: THREE.Mesh; flash: number; id: number }[] = [];
@@ -111,11 +111,12 @@ export function createView(canvas: HTMLCanvasElement) {
     a.g.rotation.set(p.dead > 0 ? Math.min(1.5, (2.5 - p.dead) * 6) : 0, p.yaw, 0);
     a.g.visible = p.dead <= 0 || p.dead > 1.4;
     a.flash -= dt;
-    if (a.flash <= 0) a.body.material = teamColors[team];
+    if (a.flash <= 0) a.body.material = teamColors[team % teamColors.length];
   }
+  let me = 0; // whose eyes we look through
   function syncPlayers(s: State, alpha: number, dt: number) {
     let n = 0;
-    for (let i = 1; i < s.players.length; i++) syncActor(n++, s.players[i], i, alpha, dt);
+    for (const p of s.players) if (p.id !== me && !p.gone) syncActor(n++, p, p.id, alpha, dt);
     for (const d of s.decoys) syncActor(n++, d, d.decoyOf, alpha, dt);
     for (; n < actors.length; n++) actors[n].g.visible = false;
   }
@@ -255,8 +256,8 @@ export function createView(canvas: HTMLCanvasElement) {
     camera.updateProjectionMatrix(); vmCam.updateProjectionMatrix();
   }
 
-  function frame(w: State, alpha: number, dt: number, hfov: number, eyeTarget: number, mouseDX: number, mouseDY: number, shoulder: number) {
-    const s = w.players[0];
+  function frame(w: State, alpha: number, dt: number, hfov: number, eyeTarget: number, mouseDX: number, mouseDY: number, shoulder: number, nudge: number[]) {
+    const s = w.players[me];
     side += (shoulder - side) * (1 - Math.exp(-16 * dt));
     const speed = Math.hypot(s.vx, s.vz);
     const ease = (k: number) => 1 - Math.exp(-k * dt);
@@ -272,7 +273,7 @@ export function createView(canvas: HTMLCanvasElement) {
     const bobAmt = s.grounded && !s.sliding ? Math.min(1, speed / 7) * (1 - s.ads * 0.9) : 0;
 
     const e = eyePos(s);
-    camera.position.set(s.px + (s.x - s.px) * alpha + e[0] - s.x, s.py + (s.y - s.py) * alpha + eye - landDip + stairs, s.pz + (s.z - s.pz) * alpha + e[2] - s.z);
+    camera.position.set(s.px + (s.x - s.px) * alpha + e[0] - s.x + nudge[0], s.py + (s.y - s.py) * alpha + eye - landDip + stairs + nudge[1], s.pz + (s.z - s.pz) * alpha + e[2] - s.z + nudge[2]);
     camera.rotation.set(s.pitch + s.recoilPitch, s.yaw + s.recoilYaw, roll - s.lean * LEAN.roll + (s.dead > 0 ? 0.35 : 0));
     const g = gunOf(s), id = gunId(s);
     const zoom = 1 - g.zoom * s.ads;
@@ -312,5 +313,5 @@ export function createView(canvas: HTMLCanvasElement) {
     renderer.render(vmScene, vmCam);
   }
 
-  return { setMap, frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
+  return { setMap, setMe: (id: number) => { me = id; }, frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
 }

@@ -10,6 +10,9 @@ export interface Input {
   fire: boolean; ads: boolean; reloadPressed: boolean; lean: number; // -1 left, 1 right
   swap: number;                    // 0 nothing, 1 or 2 picks that gun, 3 switches
   gear1: boolean; gear2: boolean;  // held down: throwables go on release
+  // Only set for players on other computers. They own their aim, so it is sent whole: yaw, pitch, recoil pitch, recoil yaw.
+  aim?: [number, number, number, number];
+  seen?: number;                   // the moment (in ticks) of the match that player was looking at when they pressed the button
   shopping: boolean;               // holds off the respawn while the shop is open
 }
 
@@ -33,8 +36,9 @@ export type Ev = { p: number } & (
   | { type: 'jump' | 'slide' | 'mantle' | 'dry' | 'spawn' | 'win' | 'swap' | 'charge' | 'overheat' | 'pin' | 'throw' | 'grapple' | 'place' | 'bouncepad' | 'plate' | 'pickup' | 'catch' });
 
 export type ProjKind = 'nail' | 'sticky' | 'disc' | 'frag' | 'flash' | 'smoke' | 'molotov' | 'hole' | 'impulse' | 'swap' | 'knife';
+let nextId = 1;
 export interface Proj {
-  kind: ProjKind; owner: number;
+  id: number; kind: ProjKind; owner: number;
   x: number; y: number; z: number; px: number; py: number; pz: number;
   vx: number; vy: number; vz: number;
   t: number; dist: number; stuck: boolean; back: boolean; done: boolean; hitIds: number[];
@@ -44,7 +48,7 @@ interface Echo { t: number; owner: number; o: Vec; d: Vec; gun: GunId; }
 
 const DEG = Math.PI / 180;
 
-function createPlayer(id: number, name: string, x: number, z: number) {
+export function createPlayer(id: number, name: string, x: number, z: number) {
   return {
     id, name, x, y: 0, z, px: x, py: 0, pz: z,
     vx: 0, vy: 0, vz: 0,
@@ -60,6 +64,7 @@ function createPlayer(id: number, name: string, x: number, z: number) {
     grapple: null as Vec | null, grappleT: 0, plate: false, blind: 0,
     health: VITALS.health, shield: VITALS.shield, sinceHurt: 99, lean: 0,
     dead: 0, lastAttacker: -1,
+    gone: false, // left the game; the slot is kept so nobody else's number changes
     points: 0, owned: ['vx9'] as GunId[],
     kills: 0, deaths: 0, shots: 0, hits: 0,
     decoyOf: -1, life: 0, // only used by decoys, which are fake players
@@ -72,7 +77,7 @@ export const gunOf = (s: Player): Gun => gunInfo(gunId(s));
 const BOT_NAMES = ['Vex', 'Mako', 'Juno', 'Brick', 'Nyx'];
 
 /** bots = 0 gives the target range, where all gear is free and never runs out. */
-export function createState(bots = 0, skill: Skill = 'normal', mapId: MapId = bots ? 'courtyard' : 'range') {
+export function createState(bots = 0, skill: Skill = 'normal', mapId: MapId = bots ? 'courtyard' : 'range', limit = 0) {
   const map = MAPS[mapId], at = map.spawns;
   // spread everyone around the map to begin with
   const spot = (i: number) => at[Math.round(i * at.length / (bots + 1)) % at.length];
@@ -81,7 +86,9 @@ export function createState(bots = 0, skill: Skill = 'normal', mapId: MapId = bo
   for (let i = 0; i < bots; i++) players.push(createPlayer(i + 1, BOT_NAMES[i], ...spot(i + 1)));
   solids = map.boxes;
   return {
-    map, players, skill, range: bots === 0, seed: (Math.random() * 1e9) | 0, over: 0, winner: -1,
+    map, players, skill, range: mapId === 'range' && bots === 0, limit, tick: 0,
+    ghost: false,                    // a guest's own copy: it predicts movement and shots, but the host decides what really happens
+    history: [] as { tick: number; at: number[] }[], seed: (Math.random() * 1e9) | 0, over: 0, winner: -1,
     targets: (bots ? [] : map.targets).map((s): Target => ({ spawn: s, x: s.x, y: s.y, z: s.z, px: s.x, hp: TARGET.health, dead: 0, t: s.x })),
     projs: [] as Proj[], zones: [] as Zone[], echoes: [] as Echo[], decoys: [] as Player[],
     solids: map.boxes, // the map plus any pocket walls
@@ -89,6 +96,20 @@ export function createState(bots = 0, skill: Skill = 'normal', mapId: MapId = bo
   };
 }
 export type State = ReturnType<typeof createState>;
+/** Kills needed to win. 0 means automatic: 10 for a 1v1, 20 otherwise. */
+export const killLimit = (w: State) => w.limit || (w.players.reduce((n, p) => n + (p.gone ? 0 : 1), 0) <= 2 ? MATCH.duelKills : MATCH.killsToWin);
+/** Adds someone to a match in progress, reusing the slot of anyone who left. */
+export function addPlayer(w: State, name: string): Player {
+  const free = w.players.findIndex(p => p.gone), id = free < 0 ? w.players.length : free;
+  w.players[id] = createPlayer(id, name, 0, 0);
+  respawn(w, w.players[id]);
+  return w.players[id];
+}
+export function removePlayer(w: State, id: number) {
+  const p = w.players[id];
+  p.gone = true; p.dead = 1e9; p.grapple = null; p.y = -50;
+  w.projs = w.projs.filter(q => q.owner !== id); w.decoys = w.decoys.filter(d => d.decoyOf !== id);
+}
 
 // The boxes everything collides with right now. step() points this at the running match.
 let solids: Box[] = MAPS.range.boxes;
@@ -290,7 +311,7 @@ const isTarget = (b: Body): b is Target => 'spawn' in b;
 const alive = (b: Body) => b.dead <= 0;
 
 function hurt(w: State, by: Player, v: Body, amount: number, head: boolean, cause: Cause) {
-  if (!alive(v) || amount <= 0 || w.over > 0) return;
+  if (!alive(v) || amount <= 0 || w.over > 0 || w.ghost) return;
   if (isTarget(v)) {
     w.events.push({ p: by.id, type: 'hurt', victim: -1, head, shielded: false, decoy: -1 });
     v.hp -= amount;
@@ -319,7 +340,7 @@ function hurt(w: State, by: Player, v: Body, amount: number, head: boolean, caus
     by.points += points;
   }
   w.events.push({ p: by.id, type: 'kill', head, victim: v.id, with: cause, points });
-  if (by !== v && by.kills >= MATCH.killsToWin) { w.over = MATCH.restart; w.winner = by.id; w.events.push({ p: by.id, type: 'win' }); }
+  if (by !== v && by.kills >= killLimit(w)) { w.over = MATCH.restart; w.winner = by.id; w.events.push({ p: by.id, type: 'win' }); }
 }
 
 function eachBody(w: State, fn: (b: Body) => void) {
@@ -417,7 +438,7 @@ function trace(w: State, skip: Body | null, o: Vec, d: Vec, max: number, bodies 
   });
 }
 function hitWall(w: State, box: Box | null, dmg: number) {
-  if (box && box.color === WALL_COLOR) for (const z of w.zones) if (z.box === box) z.hp -= dmg;
+  if (!w.ghost && box && box.color === WALL_COLOR) for (const z of w.zones) if (z.box === box) z.hp -= dmg;
 }
 const WALL_COLOR = 0x3fa7c9;
 
@@ -484,7 +505,8 @@ function fireArc(w: State, s: Player, o: Vec, d: Vec, segs: Seg[]) {
 }
 
 function launch(w: State, s: Player, kind: ProjKind, o: Vec, d: Vec, speed: number, t: number) {
-  w.projs.push({ kind, owner: s.id, x: o[0], y: o[1], z: o[2], px: o[0], py: o[1], pz: o[2], vx: d[0] * speed, vy: d[1] * speed, vz: d[2] * speed, t, dist: 0, stuck: false, back: false, done: false, hitIds: [] });
+  if (w.ghost) return;
+  w.projs.push({ id: nextId++, kind, owner: s.id, x: o[0], y: o[1], z: o[2], px: o[0], py: o[1], pz: o[2], vx: d[0] * speed, vy: d[1] * speed, vz: d[2] * speed, t, dist: 0, stuck: false, back: false, done: false, hitIds: [] });
 }
 
 function shoot(w: State, s: Player) {
@@ -512,7 +534,7 @@ function shoot(w: State, s: Player) {
   } else for (let i = 0; i < (g.pellets ?? 1); i++) {
     const d = aim();
     fireRay(w, s, id, o, d, segs, null);
-    if (g.echo) w.echoes.push({ t: g.echo, owner: s.id, o, d, gun: id });
+    if (g.echo && !w.ghost) w.echoes.push({ t: g.echo, owner: s.id, o, d, gun: id });
   }
   w.events.push({ p: s.id, type: 'shot', gun: id, segs, echo: false });
 
@@ -529,6 +551,7 @@ function shoot(w: State, s: Player) {
 }
 
 function detonate(w: State, s: Player) {
+  if (w.ghost) return;
   for (const p of w.projs) if (p.kind === 'sticky' && p.owner === s.id && !p.done) {
     p.done = true;
     w.events.push({ p: s.id, type: 'boom', kind: 'sticky', at: [p.x, p.y, p.z] });
@@ -601,6 +624,7 @@ function spend(w: State, s: Player, slot: number) {
 }
 
 function useInstant(w: State, s: Player, slot: number) {
+  if (w.ghost && s.gear[slot]!.id !== 'grapple') return; // the host places things
   const id = s.gear[slot]!.id, o = eyePos(s), d = dirOf(s.yaw, s.pitch);
   if (id === 'grapple') {
     trace(w, s, o, d, NADE.grappleRange, false);
@@ -631,7 +655,7 @@ function useInstant(w: State, s: Player, slot: number) {
   }
   spend(w, s, slot);
 }
-const rebuild = (w: State) => { solids = w.solids = [...w.map.boxes, ...w.zones.filter(z => z.box).map(z => z.box!)]; };
+export const rebuild = (w: State) => { solids = w.solids = [...w.map.boxes, ...w.zones.filter(z => z.box).map(z => z.box!)]; };
 
 function gear(w: State, s: Player, inp: Input, dt: number) {
   s.blind = Math.max(0, s.blind - dt);
@@ -644,8 +668,7 @@ function gear(w: State, s: Player, inp: Input, dt: number) {
       const o = eyePos(s), knife = g.id === 'knife';
       // keep a little of your own speed, so throwing on the run feels right
       launch(w, s, g.id as ProjKind, o, dirOf(s.yaw, s.pitch + (knife ? 0 : 0.06)), knife ? 36 : NADE.throwSpeed, g.id === 'frag' ? NADE.fuse - s.cookT : g.id === 'flash' ? 1.1 : g.id === 'knife' ? 30 : 5);
-      const p = w.projs[w.projs.length - 1];
-      p.vx += s.vx * 0.4; p.vz += s.vz * 0.4;
+      if (!w.ghost) { const p = w.projs[w.projs.length - 1]; p.vx += s.vx * 0.4; p.vz += s.vz * 0.4; }
       w.events.push({ p: s.id, type: 'throw' });
       spend(w, s, s.cook);
       s.cook = -1; s.swapT = 0.2;
@@ -881,21 +904,60 @@ function respawn(w: State, s: Player) {
   w.events.push({ p: s.id, type: 'spawn' });
 }
 
-/** One input per player, in the same order as w.players. */
-export function step(w: State, inputs: Input[]) {
+// What the others looked like a moment ago, so a guest's shot is judged by what was on their screen.
+const HISTORY = 48; // ticks kept, 0.4 seconds
+const POSE = ['x', 'y', 'z', 'yaw', 'lean'] as const;
+function remember(w: State) {
+  const at: number[] = [];
+  for (const p of w.players) { for (const k of POSE) at.push(p[k]); at.push(p.crouched ? 1 : 0, p.dead > 0 ? 1 : 0); }
+  w.history.push({ tick: w.tick, at });
+  if (w.history.length > HISTORY) w.history.shift();
+}
+function asSeenAt(w: State, s: Player, tick: number, act: () => void) {
+  const past = w.history[Math.max(0, Math.min(w.history.length - 1, Math.round(tick) - (w.history[0]?.tick ?? 0)))];
+  if (!past) { act(); return; }
+  const now = w.players.map(p => [...POSE.map(k => p[k]), p.crouched ? 1 : 0]);
+  const pose = (p: Player, from: number[], o: number) => { POSE.forEach((k, i) => { p[k] = from[o + i]; }); p.crouched = from[o + 5] === 1; };
+  // skip anyone who has respawned since, or they could be shot where they died
+  for (const p of w.players) if (p !== s && p.dead <= 0 && past.at.length >= (p.id + 1) * 7 && !past.at[p.id * 7 + 6]) pose(p, past.at, p.id * 7);
+  act();
+  // put everyone back, except the shooter and anyone the shot has just moved
+  for (const p of w.players) if (p !== s) pose(p, now[p.id], 0);
+}
+
+/** Moves one player forward by one tick. Guests run this too, to predict themselves. */
+export function stepPlayer(w: State, s: Player, inp: Input) {
   solids = w.solids;
+  s.px = s.x; s.py = s.y; s.pz = s.z;
+  if (inp.aim) [s.yaw, s.pitch, s.recoilPitch, s.recoilYaw] = inp.aim;
+  move(w, s, inp, TICK);
+  gear(w, s, inp, TICK);
+  if (inp.seen !== undefined && !w.ghost) asSeenAt(w, s, inp.seen, () => weapon(w, s, inp, TICK));
+  else weapon(w, s, inp, TICK);
+  vitals(s, inp, TICK);
+}
+
+/** One entry per player, in the same order as w.players. A guest may have sent none, or several to catch up. */
+export function step(w: State, inputs: (Input | Input[])[]) {
+  solids = w.solids;
+  w.tick++;
   if (w.over > 0) w.over -= TICK;
   for (const s of w.players) {
-    s.px = s.x; s.py = s.y; s.pz = s.z;
-    if (w.over > 0) continue;
-    if (s.dead > 0) { s.dead -= TICK; if (s.dead <= 0) { if (inputs[s.id].shopping) s.dead = TICK / 2; else respawn(w, s); } continue; }
-    const inp = inputs[s.id];
-    move(w, s, inp, TICK);
-    gear(w, s, inp, TICK);
-    weapon(w, s, inp, TICK);
-    vitals(s, inp, TICK);
+    const given = inputs[s.id], list = Array.isArray(given) ? given : [given];
+    if (w.over > 0 || s.gone) { s.px = s.x; s.py = s.y; s.pz = s.z; continue; }
+    if (s.dead > 0) {
+      s.px = s.x; s.py = s.y; s.pz = s.z;
+      s.dead -= TICK;
+      if (s.dead <= 0) { if (list[list.length - 1]?.shopping) s.dead = TICK / 2; else respawn(w, s); }
+      continue;
+    }
+    const { x, y, z } = s;
+    if (!list.length) { s.px = x; s.py = y; s.pz = z; }
+    for (const inp of list) if (s.dead <= 0) stepPlayer(w, s, inp);
+    if (list.length > 1) { s.px = x; s.py = y; s.pz = z; }
   }
   if (w.over <= 0) { projectiles(w, TICK); zones(w, TICK); echoes(w, TICK); decoys(w, TICK); }
+  remember(w);
   for (const t of w.targets) {
     t.px = t.x;
     if (t.dead > 0) { t.dead -= TICK; if (t.dead <= 0) { t.dead = 0; t.hp = TARGET.health; } continue; }

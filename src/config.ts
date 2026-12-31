@@ -114,7 +114,7 @@ export const VITALS = {
   healthRate: 60, shieldRate: 40,         // per second; health fills first, then shield
   respawn: 2.5,
 };
-export const MATCH = { killsToWin: 20, restart: 7 };
+export const MATCH = { killsToWin: 20, duelKills: 10, restart: 7 };
 
 // error: aim wobble in degrees at 14 m (it grows up close, so distance doesn't make bots deadlier).
 // lag: seconds they trail behind a moving target, which is what makes strafing work against them.
