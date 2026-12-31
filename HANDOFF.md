@@ -76,8 +76,9 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 4. **Map feedback.** Bot matches (clean 1v1 kills / kills over 20 m / seconds from spawn to first fight): Courtyard 49 / 5% / 4.0, Blockhouse 54 / 1% / 4.5, The Crown 52 / 3% / 4.3; old yard 38 / 53% / 2.0. Expect a few points of noise.
 5. **Multiplayer over the real internet is untested.** It was only tested between browsers on one machine with fake lag. First thing to ask the owner.
 6. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives are in the menu. Do not use ripped game audio.
-7. **Multiplayer, later:** a relay (TURN) server for people whose networks block direct connections, a web link instead of sending the file, and a dedicated server if hosts' advantage or cheating ever matters.
-8. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.
+7. **Character look:** three animated concepts (Operator, Runner, Street) are in `design/characters.js`, waiting for the owner's pick. When building it in: merge each into one skinned mesh, narrow the hit boxes in `trace()` to the new body, and add sliding, jumping and falling poses. Guns and hands in first person come next.
+8. **Multiplayer, later:** a relay (TURN) server for people whose networks block direct connections, a web link instead of sending the file, and a dedicated server if hosts' advantage or cheating ever matters.
+9. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.
 
 ## Code map
 - `src/config.ts` tuning numbers, gun and equipment tables, prices
