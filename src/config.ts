@@ -123,8 +123,8 @@ export const MATCH = { killsToWin: 20, duelKills: 10, restart: 7 };
 // lag: seconds they trail behind a moving target, which is what makes strafing work against them.
 export const SKILL = {
   // wits: how often they use Dash and Siphon well
-  easy:   { wits: 0.15, reaction: 0.7,  error: 6,   lag: 0.1, turn: 3.2, strafe: 0.3,  head: 0,    jump: 0,   recoil: 0.3,  burst: 0.35 },
-  normal: { wits: 0.45, reaction: 0.45, error: 3.6, lag: 0.085, turn: 5,  strafe: 0.75, head: 0.06, jump: 0.1, recoil: 0.7,  burst: 0.45 },
-  hard:   { wits: 0.9, reaction: 0.25, error: 1.7, lag: 0.035, turn: 9,  strafe: 1,    head: 0.25, jump: 0.3, recoil: 0.95, burst: 0.9 },
+  easy:   { wits: 0.15, reaction: 0.7,  error: 5,   lag: 0.083, turn: 3.2, strafe: 0.3,  head: 0,    jump: 0,   recoil: 0.3,  burst: 0.35 },
+  normal: { wits: 0.45, reaction: 0.45, error: 3.05, lag: 0.072, turn: 5,  strafe: 0.75, head: 0.06, jump: 0.1, recoil: 0.7,  burst: 0.45 },
+  hard:   { wits: 0.9, reaction: 0.25, error: 1.45, lag: 0.03, turn: 9,  strafe: 1,    head: 0.25, jump: 0.3, recoil: 0.95, burst: 0.9 },
 };
 export type Skill = keyof typeof SKILL;

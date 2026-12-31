@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "bodies": "node design/bake.mjs",
     "test": "node --import ./tests/hook.mjs --test tests/sim.test.mts"
   },
   "dependencies": {

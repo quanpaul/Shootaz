@@ -6,10 +6,11 @@ import { initAudio, setVolume, sfx } from './audio';
 import { HITS } from './hitsounds';
 import { moveFocus, pad, pollPad } from './pad';
 import { DUEL_MAPS, MAPS, MATCH_MAPS, type MapId } from './world';
-import { guestFrame, guestInputs, guestTick, host, hostLobby, hostMatch, hostSend, join, leave, net, requestBuy, type Lobby } from './net';
+import { guestFrame, guestInputs, guestTick, host, hostLobby, hostMatch, hostSend, join, leave, net, requestBuy, roster, sendLook, type Lobby, type Roster } from './net';
 import { createShop } from './shop';
 import { discover, progress, revealed, setBranches, view as shopView } from './progress';
 
+const LEVELS = ['low', 'medium', 'high'] as const; // the Graphics setting
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const canvas = $<HTMLCanvasElement>('game');
 let world: State;
@@ -17,7 +18,7 @@ let attacker = -1;       // who hurt you last, for the direction marker
 let bots: Bot[] = [];
 const view = createView(canvas);
 
-const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, scale: 1, vol: 0.6, padSens: 1, assist: 1, rumble: 1, invert: 0, showAll: 0, detail: 0 };
+const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, vol: 0.6, padSens: 1, assist: 1, rumble: 1, invert: 0, showAll: 0, quality: 2, look: 0 };
 Object.assign(settings, { hitFx: 0, soundSet: 0 });
 const choices: Record<string, string> = { mode: 'match', skill: 'normal', bots: '4', map: 'courtyard', limit: '0' };
 try { Object.assign(choices, JSON.parse(localStorage.getItem('shootaz-match') ?? '{}')); } catch { /* storage unavailable */ }
@@ -30,7 +31,6 @@ for (const key of Object.keys(settings)) {
   el.value = String(settings[key]); out.textContent = el.value;
   el.oninput = () => {
     settings[key] = +el.value; out.textContent = el.value;
-    if (key === 'scale') view.resize(settings.scale);
     if (key === 'vol') setVolume(settings.vol);
     save();
   };
@@ -54,6 +54,7 @@ function newGame() {
   const map = choices.map === 'random' ? pool[Math.floor(Math.random() * pool.length)] : choices.map as MapId;
   world = range ? createState() : createState(n, choices.skill as Skill, map, +choices.limit);
   if (online) world.players[0].name = myName();
+  world.players[0].look = settings.look;
   bots = Array.from({ length: n }, (_, i) => createBot(i + 1));
   setMe(0);
   if (online && stage === 'match') hostMatch(world, { map, skill: choices.skill as Skill, limit: +choices.limit });
@@ -73,12 +74,12 @@ for (const key of Object.keys(choices)) {
     save(); newGame(); tellLobby(); drawMenu();
   };
 }
-for (const key of ['assist', 'rumble', 'invert', 'detail']) {
+for (const key of ['assist', 'rumble', 'invert', 'quality']) {
   const el = $<HTMLSelectElement>(key);
   el.value = String(settings[key]);
-  el.onchange = () => { settings[key] = +el.value; save(); if (key === 'detail') view.setDetail(!!settings.detail); };
+  el.onchange = () => { settings[key] = +el.value; save(); if (key === 'quality') view.setQuality(LEVELS[settings.quality]); };
 }
-view.setDetail(!!settings.detail);
+view.setQuality(LEVELS[settings.quality]);
 const hitFx = $<HTMLSelectElement>('hitFx');
 hitFx.append(...HITS.map((h, i) => new Option(h.name, String(i))));
 hitFx.value = String(settings.hitFx);
@@ -117,8 +118,19 @@ $('full').onclick = () => {
   document.documentElement.requestFullscreen?.().then(() => (navigator as any).keyboard?.lock?.()).catch(() => {});
 };
 newGame();
-view.resize(settings.scale);
-addEventListener('resize', () => view.resize(settings.scale));
+addEventListener('resize', view.resize);
+
+// ---- choosing a character ----
+const lookButtons = [...document.querySelectorAll<HTMLButtonElement>('.look')];
+const drawLooks = () => lookButtons.forEach((b, i) => { b.setAttribute('aria-pressed', String(i === settings.look)); });
+lookButtons.forEach((b, i) => {
+  b.onclick = () => {
+    settings.look = i; save(); drawLooks(); initAudio(settings.vol); sfx.tick();
+    meNow().look = i;
+    if (net.role === 'guest') sendLook(i); else if (net.role === 'host' && net.live) roster(world);
+  };
+});
+drawLooks();
 
 // ---- playing with friends ----
 const nameBox = $<HTMLInputElement>('myName'), codeBox = $<HTMLInputElement>('codeIn');
@@ -194,11 +206,11 @@ const netHooks = {
     world = createState(0, l.skill, l.map === 'random' ? 'courtyard' : l.map); bots = []; setMe(0);
     if (stage === 'match' || tab === 'play') goHome('friends'); else { tab = 'friends'; drawMenu(); }
   },
-  start(id: number, s: { map: MapId; skill: Skill; limit: number }, roster: [number, string][]) {
+  start(id: number, s: { map: MapId; skill: Skill; limit: number }, people: Roster) {
     world = createState(0, s.skill, s.map, s.limit);
     world.ghost = true; bots = [];
     world.players = [];
-    for (const [i, name] of roster) world.players[i] = createPlayer(i, name, 0, 0);
+    for (const [i, name, look] of people) { world.players[i] = createPlayer(i, name, 0, 0); world.players[i].look = look; }
     $('killfeed').textContent = ''; stage = 'match'; played = playing; setMe(id); drawMenu();
     if (!playing) sfx.reveal(); // time to click in
   },
@@ -207,7 +219,7 @@ const netHooks = {
 };
 let wasHost = false;
 $('hostRoom').onclick = () => { initAudio(settings.vol); host(netHooks, () => world); };
-$('joinRoom').onclick = () => { initAudio(settings.vol); if (codeBox.value.trim().length < 5) { netStatus('Type the 5-letter code from your friend.'); codeBox.focus(); return; } join(netHooks, codeBox.value, myName(), () => world); };
+$('joinRoom').onclick = () => { initAudio(settings.vol); if (codeBox.value.trim().length < 5) { netStatus('Type the 5-letter code from your friend.'); codeBox.focus(); return; } join(netHooks, codeBox.value, myName(), settings.look, () => world); };
 codeBox.onkeydown = e => { if (e.key === 'Enter') $('joinRoom').click(); };
 $('leaveRoom').onclick = () => { leave(); wasHost = false; goHome('friends'); netStatus(''); };
 $('copyCode').onclick = async () => { let ok = true; try { await navigator.clipboard.writeText(net.code); } catch { ok = false; } $('copyCode').textContent = ok ? 'Copied' : net.code; setTimeout(() => { $('copyCode').textContent = 'Copy code'; }, 1500); };
@@ -594,6 +606,7 @@ function loop(now: number) {
   } else meNow().yaw += dt * 0.07; // a slow look around behind the menu
   checkDiscoveries();
   const s = meNow();
+  if (!playing && tab === 'character') lookButtons.forEach((b, i) => view.preview(b.querySelector('canvas')!, i, i === settings.look, dt));
   view.frame(world, playing || net.online ? acc / TICK : 1, dt, settings.fov, eyeHeight(s), frameDX, frameDY, input.lean < 0 && !s.sliding ? -1 : 1, net.nudge);
 
   hitT -= dt; feedT -= dt;
@@ -659,7 +672,7 @@ function loop(now: number) {
   workMs += (performance.now() - began - workMs) * 0.05;
 }
 $('speedTest').onclick = async () => {
-  const button = $<HTMLButtonElement>('speedTest'), out = $('speedOut'), size = $<HTMLCanvasElement>('game'), shown = shownRate;
+  const button = $<HTMLButtonElement>('speedTest'), out = $('speedOut'), size = canvas, shown = shownRate;
   const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
   button.disabled = true;
   // 1. switch the game off and see how often this browser offers a frame at all
@@ -667,21 +680,24 @@ $('speedTest').onclick = async () => {
   await wait(150);
   blank = 0; const t0 = performance.now(); await wait(1500);
   const offered = Math.round(blank / (performance.now() - t0) * 1000); blank = -1; last = performance.now();
-  // 2. draw as fast as possible
-  out.textContent = 'Step 2 of 2: the screen will freeze for about 4 seconds…';
-  await wait(80);
-  const run = (detail: boolean) => { view.setDetail(detail); return view.speedTest(world, settings.fov, eyeHeight(meNow()), 1800); };
-  const plain = run(false), rich = run(true);
-  view.setDetail(!!settings.detail); last = performance.now(); times.fill(0);
+  // 2. draw as fast as possible, with eight people on screen, at each setting
+  const results: Record<string, { average: number; slow: number }> = {};
+  for (const l of [...LEVELS].reverse()) {
+    out.textContent = `Step 2 of 2: drawing 8 players on ${l}. The screen will freeze for a moment…`;
+    await view.setQuality(l); await wait(80);
+    results[l] = view.speedTest(world, settings.fov, eyeHeight(meNow()), 1300);
+  }
+  const mine = results[LEVELS[settings.quality]];
+  await view.setQuality(LEVELS[settings.quality]); last = performance.now(); times.fill(0);
   const fps = (r: { average: number }) => Math.round(1000 / r.average), say = (r: { average: number; slow: number }) => `${fps(r)} FPS (${r.average.toFixed(1)} ms, slowest ${r.slow.toFixed(1)} ms)`;
   let framed = true; try { framed = window.top !== window; } catch { /* inside another page */ }
   const where = framed ? 'inside another page or app' : /Electron|Claude/i.test(navigator.userAgent) ? 'inside a desktop app' : 'in a normal browser tab';
   const battery = await (navigator as any).getBattery?.().catch(() => null);
-  const capped = fps(plain) > offered * 1.25;
+  const capped = fps(mine) > offered * 1.25;
   out.textContent = [
-    capped ? `Verdict: something outside the game is holding you to ${offered} FPS. This computer could draw about ${fps(plain)}.` : `Verdict: no cap found. ${fps(plain)} FPS is what this computer can draw at this size.`,
+    capped ? `Verdict: something outside the game is holding you to ${offered} FPS. This computer could draw about ${fps(mine)}.` : `Verdict: no cap found. ${fps(mine)} FPS is what this computer can draw at this size.`,
     `With the game switched off: ${offered} FPS`, `In the menu or match: ${shown} FPS`,
-    `Plain surfaces: ${say(plain)}`, `Textured surfaces: ${say(rich)}`,
+    `With 8 players right in front of you:`, `High: ${say(results.high)}`, `Medium: ${say(results.medium)}`, `Low: ${say(results.low)}`,
     `Size ${size.width} × ${size.height} · ${world.map.name} · running ${where}${battery ? ` · ${battery.charging ? 'plugged in' : `on battery, ${Math.round(battery.level * 100)}%`}` : ''}`,
   ].join('\n');
   button.disabled = false;

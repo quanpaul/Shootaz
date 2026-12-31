@@ -5,7 +5,7 @@ import { buy, createPlayer, emptyInput, removePlayer, addPlayer, rebuild, stepPl
 import type { Skill, GearId, GunId } from './config';
 import type { MapId } from './world';
 
-const VERSION = 13;            // both sides must run the same build
+const VERSION = 14;            // both sides must run the same build
 const SEND_EVERY = 3;          // host sends 40 snapshots a second
 const DELAY = 10;              // guests see others this many ticks (83 ms) in the past, so movement stays smooth
 const PREFIX = 'shootaz-game-';
@@ -15,13 +15,14 @@ export interface Start { map: MapId; skill: Skill; limit: number; }
 interface Hooks {
   status(text: string): void;
   lobby(l: Lobby): void;                                           // guest: waiting for the host to start
-  start(id: number, s: Start, roster: [number, string][]): void; // guest: a match begins
+  start(id: number, s: Start, roster: Roster): void; // guest: a match begins
   event(e: Ev): void;                                              // guest: something happened
   ended(reason: string): void;                                     // guest: back to playing alone
   people(): void;                                                  // host: someone joined or left
 }
-interface Guest { conn: DataConnection; id: number; name: string; queue: Map<number, Input>; next: number; ready: boolean; heard: number; ping: number; stamp: number; }
-type Pose = [id: number, x: number, y: number, z: number, yaw: number, pitch: number, crouched: number, lean: number, dead: number, gun: GunId, kills: number, deaths: number, grapple: Proj['x'][] | 0, gone: number, siphon: number, dash: number];
+export type Roster = [id: number, name: string, look: number][];
+interface Guest { conn: DataConnection; id: number; name: string; look: number; queue: Map<number, Input>; next: number; ready: boolean; heard: number; ping: number; stamp: number; }
+type Pose = [id: number, x: number, y: number, z: number, yaw: number, pitch: number, crouched: number, lean: number, dead: number, gun: GunId, kills: number, deaths: number, grapple: Proj['x'][] | 0, gone: number, siphon: number, dash: number, air: number];
 interface Snap { t: number; p: Pose[]; q: [number, Proj['kind'], number, number, number, number, number, number, number, number][]; d: Pose[]; }
 
 export const net = {
@@ -71,7 +72,7 @@ export function host(h: Hooks, world: () => State) {
   // losing the introduction server doesn't affect people already playing, but new ones need it
   p.on('disconnected', () => { if (peer === p) setTimeout(() => { if (peer === p && !p.destroyed) p.reconnect(); }, 2000); });
   p.on('connection', conn => {
-    const g: Guest = { conn, id: -1, name: '', queue: new Map(), next: 1, ready: false, heard: performance.now(), ping: 0, stamp: 0 };
+    const g: Guest = { conn, id: -1, name: '', look: 0, queue: new Map(), next: 1, ready: false, heard: performance.now(), ping: 0, stamp: 0 };
     const drop = () => {
       if (!guests.includes(g)) return;
       guests = guests.filter(q => q !== g);
@@ -84,24 +85,28 @@ export function host(h: Hooks, world: () => State) {
         if (guests.includes(g)) return;
         if (m.v !== VERSION) { send(conn, { k: 'no', why: 'You have different versions of the game. Get the newest file from the host.' }); return; }
         if (guests.length >= 7) { send(conn, { k: 'no', why: 'That game is full.' }); return; }
-        g.name = String(m.name || 'Guest').slice(0, 14);
+        g.name = String(m.name || 'Guest').slice(0, 14); g.look = lookOf(m.look);
         const taken = [room?.players[0], ...guests.map(q => q.name)];
         for (let n = 2, base = g.name; taken.includes(g.name); n++) g.name = `${base} ${n}`;
         guests.push(g);
         // straight into the match if one is running, otherwise into the lobby
-        if (net.live) { g.id = addPlayer(world(), unique(world(), g.name)).id; welcome(g, world()); roster(world()); }
+        if (net.live) { enter(g, world()); welcome(g, world()); roster(world()); }
         h.people();
       } else if (m.k === 'in' && m.m === match) { g.stamp = m.s; g.ping = m.g; for (const i of m.i) if (i[0] >= g.next) g.queue.set(i[0], unpack(i)); }
       else if (m.k === 'buy' && net.live && m.m === match && guests.includes(g)) buy(world(), world().players[g.id], m.id as GunId | GearId);
+      else if (m.k === 'look') { g.look = lookOf(m.look); if (net.live && world().players[g.id]) { world().players[g.id].look = g.look; roster(world()); } }
       else if (m.k === 'bye') drop();
     });
     conn.on('close', drop); conn.on('error', drop);
   });
 }
 const unique = (w: State, name: string) => { let n = name, i = 2; while (w.players.some(p => !p.gone && p.name === n)) n = `${name} ${i++}`; return n; };
-const names = (w: State) => w.players.map((p): [number, string] => [p.id, p.name]);
+const lookOf = (v: unknown) => [0, 1, 2].includes(v as number) ? v as number : 0;
+const enter = (g: Guest, w: State) => { const p = addPlayer(w, unique(w, g.name)); g.id = p.id; p.look = g.look; };
+const names = (w: State): Roster => w.players.map(p => [p.id, p.name, p.look]);
 function welcome(g: Guest, w: State) { g.queue.clear(); g.next = 1; g.ready = false; g.heard = performance.now(); send(g.conn, { k: 'start', m: match, id: g.id, ...info, r: names(w) }); }
-function roster(w: State) { for (const g of guests) send(g.conn, { k: 'names', m: match, r: names(w) }); }
+/** Host: tells everyone who is who, after someone joins, leaves or changes character. */
+export function roster(w: State) { for (const g of guests) send(g.conn, { k: 'names', m: match, r: names(w) }); }
 
 /** Host: everyone waits together. Call again whenever something about the lobby changes. */
 export function hostLobby(l: Lobby) {
@@ -111,7 +116,7 @@ export function hostLobby(l: Lobby) {
 /** Host: a new match began. Puts the guests into it. */
 export function hostMatch(w: State, s: Start) {
   net.live = true; match = (match + 1) % 1e6; info = s; outbox = [];
-  for (const g of guests) g.id = addPlayer(w, unique(w, g.name)).id;
+  for (const g of guests) enter(g, w);
   for (const g of guests) welcome(g, w);
 }
 /** Host: the inputs to use for a guest this tick. None if theirs are late, two if they are piling up. */
@@ -129,8 +134,8 @@ export function guestInputs(id: number): Input[] {
   if (!g.queue.size && !out.length) g.ready = false;
   return out;
 }
-const pose = (p: Player): Pose => [p.id, p.x, p.y, p.z, p.yaw, p.pitch, +p.crouched, p.lean, Math.min(p.dead, 99), p.slots[p.cur] ?? 'vx9', p.kills, p.deaths, p.grapple ?? 0, +p.gone, +(p.siphonT > 0), +(p.dashT > 0)];
-const SKIP = new Set(['id', 'name', 'px', 'py', 'pz', 'yaw', 'pitch', 'recoilPitch', 'recoilYaw', 'decoyOf', 'life', 'gone']);
+const pose = (p: Player): Pose => [p.id, p.x, p.y, p.z, p.yaw, p.pitch, +p.crouched, p.lean, Math.min(p.dead, 99), p.slots[p.cur] ?? 'vx9', p.kills, p.deaths, p.grapple ?? 0, +p.gone, +(p.siphonT > 0), +(p.dashT > 0), +!p.grounded];
+const SKIP = new Set(['id', 'name', 'px', 'py', 'pz', 'yaw', 'pitch', 'recoilPitch', 'recoilYaw', 'decoyOf', 'life', 'gone', 'look']);
 const OWN = Object.keys(createPlayer(0, '', 0, 0)).filter(k => !SKIP.has(k)) as (keyof Player)[];
 
 /** Host: call after every tick. */
@@ -159,7 +164,7 @@ const clock = () => performance.now() * 0.12; // in ticks
 /** The moment of the match a guest is looking at. */
 export const seenTick = () => offset === null ? 0 : clock() + offset - DELAY;
 
-export function join(h: Hooks, code: string, name: string, world: () => State) {
+export function join(h: Hooks, code: string, name: string, look: number, world: () => State) {
   leave(); hooks = h;
   const p = peer = newPeer();
   h.status('Connecting…');
@@ -171,7 +176,7 @@ export function join(h: Hooks, code: string, name: string, world: () => State) {
     if (peer !== p) return;
     // not strictly in order, so one lost packet doesn't hold up the rest
     const c = p.connect(PREFIX + code.trim().toUpperCase(), { reliable: false, serialization: 'raw' });
-    c.on('open', () => send(c, { k: 'hi', v: VERSION, name }));
+    c.on('open', () => send(c, { k: 'hi', v: VERSION, name, look }));
     c.on('close', () => fail('The host left the game.'));
     receive(c, m => {
       if (peer !== p) return;
@@ -188,7 +193,7 @@ export function join(h: Hooks, code: string, name: string, world: () => State) {
         snaps = []; late = []; waiting = []; seq = 0; lastT = -1; offset = null; net.nudge = [0, 0, 0];
         h.start(m.id, { map: m.map, skill: m.skill, limit: m.limit }, m.r);
       } else if (m.m !== match || net.role !== 'guest') return;
-      else if (m.k === 'names') { for (const [id, n] of m.r) if (world().players[id]) world().players[id].name = n; }
+      else if (m.k === 'names') { for (const [id, n, look] of m.r as Roster) { const p = world().players[id]; if (p) { p.name = n; p.look = look; } } }
       else if (m.k === 's') snapshot(world(), m);
     });
   });
@@ -246,6 +251,7 @@ export function guestTick(w: State, input: Input) {
   else { me.px = me.x; me.py = me.y; me.pz = me.z; }
   if (seq % 2 === 0 && hostConn) send(hostConn, { k: 'in', m: match, s: performance.now(), g: net.ping, i: waiting.slice(-8).map(([s, i]) => pack(s, i)) });
 }
+export function sendLook(look: number) { if (hostConn) send(hostConn, { k: 'look', look }); }
 export function requestBuy(id: GunId | GearId) { if (hostConn) send(hostConn, { k: 'buy', m: match, id }); }
 
 /** Guest: call once per frame. Places everyone else where they were at the moment being shown. */
@@ -262,12 +268,12 @@ export function guestFrame(w: State, dt: number) {
     const far = Math.hypot(y[1] - x[1], y[3] - x[3]) > 3, g = far ? 1 : f, mix = (i: 1 | 2 | 3 | 5 | 7) => x[i] + (y[i] - x[i]) * g;
     p.px = p.x = mix(1); p.py = p.y = mix(2); p.pz = p.z = mix(3);
     p.yaw = x[4] + Math.atan2(Math.sin(y[4] - x[4]), Math.cos(y[4] - x[4])) * g; p.pitch = mix(5);
-    p.crouched = !!y[6]; p.lean = mix(7); p.dead = y[8]; p.slots = [y[9], null]; p.cur = 0; p.grapple = (y[12] || null) as Player['grapple']; p.siphonT = y[14]; p.dashT = y[15];
+    p.crouched = !!y[6]; p.lean = mix(7); p.dead = y[8]; p.slots = [y[9], null]; p.cur = 0; p.grapple = (y[12] || null) as Player['grapple']; p.siphonT = y[14]; p.dashT = y[15]; p.grounded = !y[16];
   };
   for (const y of b.p) if (y[0] !== net.id && w.players[y[0]]) place(w.players[y[0]], a.p.find(q => q[0] === y[0]) ?? y, y);
   w.decoys = b.d.map(y => {
     const p = w.decoys.find(q => q.id === y[0]) ?? createPlayer(y[0], '', 0, 0);
-    place(p, a.d.find(q => q[0] === y[0]) ?? y, y); p.life = 1; p.decoyOf = y[10];
+    place(p, a.d.find(q => q[0] === y[0]) ?? y, y); p.life = 1; p.decoyOf = y[10]; p.look = w.players[y[10]]?.look ?? 0;
     return p;
   });
   w.projs = b.q.map(y => {

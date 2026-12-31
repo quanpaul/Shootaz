@@ -1,6 +1,6 @@
 # Shootaz handoff
 
-Written 30 Dec 2026, updated the same day after Prototype 13 (written 31 Dec).
+Written 30 Dec 2026, updated the same day after Prototype 14 (written 31 Dec).
 
 ## The goal
 A browser first-person shooter where movement, aim and gunplay are the main draw. Easy to pick up, fast but not overwhelming, and shared with friends and colleagues by link.
@@ -21,7 +21,8 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 - Two abilities for everyone: **Dash** (F, 5 s cooldown, a kill refunds it) and **Siphon** (X, 3 s, 35% of damage dealt comes back as shield, up to 100). They stretched even bot duels by about 40% (1.3 to 1.75 s average)
 - Free-for-all vs 1 to 5 bots (Easy / Normal / Hard), on Courtyard, Blockhouse or The Crown, plus two 1v1 maps, Three Lanes and High Ground (or a random one each match); the original test yard is now only the target range
 - Menu with tabs along the top: Play (or Lobby), Friends, Controls, Video, Sound, Progress. Matches can be left; online, everyone returns to the lobby after a match and the host starts the next one
-- Video tab has a speed test and a Surfaces choice: Plain (default) or Textured, one generated picture on the same single map mesh
+- **Three playable characters:** human, robot, alien, picked on the Character tab (live previews) and shown to friends online. Bots wear a mix; target-range dummies are red robots
+- **One Graphics setting:** High (default, owner's request), Medium, Low. It switches characters, surfaces, ground shadows and sharpness together (`QUALITY` in `view.ts`). The speed test draws 8 characters at each setting
 - Match length is a menu setting; automatic is first to 10 for two players, 20 otherwise
 - **Multiplayer:** one player hosts and gets a 5-letter room code, friends open the same file and type it in. Up to 8 players, bots optional, people can join or leave mid-match
 - Shop with 16 guns in four branches plus the free VX-9, and 13 pieces of equipment
@@ -40,7 +41,8 @@ All guns, equipment, prices and timings are tables in this one file.
 | Buying allowed | when dead, or after 3 s without shooting or being hit |
 | Carry | two guns, two pieces of equipment |
 | VX-9 | 600 rpm, 20 body / 33 head (8 / 5 shots, 0.7 / 0.4 s). Was 750 rpm, 15 / 25 |
-| Bots: seconds to kill a strafing player at 8 m | Easy 3.6, Normal 2.6, Hard 1.4 (were 2.1, 1.4, 0.9) |
+| Hit shape (same for all characters, `HIT` in `sim.ts`) | head ball 0.17 m, chest column 0.29 m, legs column 0.22 m radius. Was boxes 0.66 m wide |
+| Bots: seconds to kill a strafing player at 8 m | Easy 4.1, Normal 2.8, Hard 1.5 (aim tightened to make up for the slimmer hit shape) |
 
 Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener.
 - Rush: SMG, Pump Shotgun, Nail Gun, Kickback Shotgun
@@ -78,7 +80,7 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 4. **Map feedback.** Bot matches (clean 1v1 kills / kills over 20 m / seconds from spawn to first fight): Courtyard 49 / 5% / 4.0, Blockhouse 54 / 1% / 4.5, The Crown 52 / 3% / 4.3; old yard 38 / 53% / 2.0. Expect a few points of noise.
 5. **Multiplayer over the real internet is untested.** It was only tested between browsers on one machine with fake lag. First thing to ask the owner.
 6. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives are in the menu. Do not use ripped game audio.
-7. **Character look:** three animated concepts (Operator, Runner, Street) are in `design/characters.js`, waiting for the owner's pick. When building it in: merge each into one skinned mesh, narrow the hit boxes in `trace()` to the new body, and add sliding, jumping and falling poses. Guns and hands in first person come next.
+7. **Characters, next:** owner's speed test result on High is wanted; they may cut to one character if it hurts performance, but doubt it. Then first-person hands and better guns, then map lighting and props. Reloads and gun kick don't show on other players yet.
 8. **Multiplayer, later:** a relay (TURN) server for people whose networks block direct connections, a web link instead of sending the file, and a dedicated server if hosts' advantage or cheating ever matters.
 9. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.
 
@@ -106,8 +108,8 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 - Controllers were only tested with simulated ones, never real hardware. Controller buttons can't be remapped yet.
 - Bots don't use the grapple, impulse, swap, knife, wall or bounce pad.
 
-## Character models (31 Dec, waiting for the owner's pick)
-- Owner asked for human, robot and alien, each at low, medium and high compute. `design/bodies.js` makes all nine: human and alien are sculpted as distance fields (one closed surface per material, hidden faces dropped), the robot from machined parts. Each is one skinned mesh with the same 15 bones and shared `pose(t, run, crouch)`, so one draw call each and no animation files.
-- Triangles, human / robot / alien: high 120k / 84k / 103k, medium 30k / 19k / 26k, low 6.8k / 4.3k / 5.4k. High and medium use reflective materials, low uses flat lighting.
-- `node design/bake.mjs <folder>` saves the slow ones (0.3 MB medium, 1.2 MB high each, as text). `design/models-page.html` is the comparison page (needs bodies.js and the saved files beside it); it has a speed test for 8 players.
-- Next after the pick: put them in the game, slim the hit boxes in `trace()` to match, add slide, jump and fall poses, then first-person hands. Sensible default: medium in game, high in the lobby, low as a setting.
+## Character models
+- `src/characters.ts` loads and moves them. One skinned mesh and one draw call each, 15 shared bones (`src/rig.js`), no animation files: every pose (run in any direction, crouch, slide, jump, lean, aim, fall) is computed from position, speed and aim. The head is always drawn where head shots count.
+- Human and alien are sculpted by `design/sculpt.js` and saved to `src/bodies/*.bin` with `npm run bodies`. The robot is built in the browser by `src/robot.js`.
+- Triangles, human / robot / alien: high 120k / 84k / 103k, medium 30k / 19k / 26k, low 6.8k / 4.3k / 5.4k. The game file grew from 0.8 to 4 MB, mostly the High bodies.
+- Characters are drawn once when loaded (`warm`), so the first one seen doesn't cause a stutter.

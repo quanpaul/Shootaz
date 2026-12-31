@@ -174,3 +174,21 @@ test('siphon turns damage into shield, and only while it lasts', () => {
   a.run(1, () => { a.me.pitch = -0.09 - a.me.recoilPitch; a.me.yaw = -a.me.recoilYaw; }); assert.ok(a.me.shield > 50 && a.me.shield <= 100);
   a.inp[0].fire = false; a.run(2.5); assert.equal(a.me.siphonT, 0); assert.ok(a.me.siphonCd > 9);
 });
+
+test('the hit shape is slim, round, and the same whichever way someone faces', () => {
+  const hits = (off: number, up: number, yaw: number, crouched = false, look = 0) => {
+    const w = createState(1, 'easy', 'range'), [a, b] = w.players; w.targets = [];
+    Object.assign(a, { x: 0, z: 10, yaw: Math.atan2(-off, 8), pitch: Math.atan2(up - 1.65, Math.hypot(off, 8)) });
+    Object.assign(b, { x: 0, z: 2, yaw, crouched, look });
+    a.ads = 1; const i = emptyInput(); i.fire = i.ads = true;
+    const aim = [a.yaw, a.pitch, 0, 0] as [number, number, number, number]; i.aim = aim;
+    step(w, [i, { ...emptyInput(), crouch: crouched }]);
+    const e = w.events.find(q => q.type === 'hurt'); return e && e.type === 'hurt' ? (e.head ? 'head' : 'body') : 'miss';
+  };
+  for (const yaw of [0, 0.8, 1.57, 3]) for (const look of [0, 1, 2]) {
+    assert.equal(hits(0, 1.65, yaw, false, look), 'head'); assert.equal(hits(0.12, 1.65, yaw, false, look), 'head');
+    assert.equal(hits(0.25, 1.2, yaw, false, look), 'body'); assert.equal(hits(0.34, 1.2, yaw, false, look), 'miss');
+    assert.equal(hits(0.15, 0.4, yaw, false, look), 'body'); assert.equal(hits(0.28, 0.4, yaw, false, look), 'miss');
+  }
+  assert.equal(hits(0, 0.95, 0, true), 'head'); assert.equal(hits(0, 1.3, 0, true), 'miss');
+});

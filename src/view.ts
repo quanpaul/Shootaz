@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { Body, KINDS, loadBody, setReflections, still, type Kind, type Level, type Move } from './characters';
 import type { GameMap } from './world';
 import { eyePos, gunId, gunOf, height, type Boom, type Player, type Seg, type State, type Vec } from './sim';
 import { gunInfo, LEAN, type GunId } from './config';
@@ -61,9 +63,15 @@ function worldBox(w: number, h: number, d: number, color: number, shade = false)
   return geo;
 }
 
+/** Everything the Graphics setting changes. */
+const QUALITY: Record<Level, { sharp: number; scale: number; surfaces: boolean; shadows: boolean }> = {
+  high: { sharp: 1.5, scale: 1, surfaces: true, shadows: true }, medium: { sharp: 1.25, scale: 1, surfaces: true, shadows: true }, low: { sharp: 1, scale: 0.8, surfaces: false, shadows: false },
+};
+
 export function createView(canvas: HTMLCanvasElement) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.autoClear = false;
+  { const maker = new THREE.PMREMGenerator(renderer); setReflections(maker.fromScene(new RoomEnvironment(), 0.04).texture); maker.dispose(); }
   const scene = new THREE.Scene();
   const sky = new THREE.Color(), fog = new THREE.Fog(0xffffff, 45, 120);
   scene.background = sky; scene.fog = fog;
@@ -77,14 +85,14 @@ export function createView(canvas: HTMLCanvasElement) {
 
   // The whole level is one mesh: one draw call.
   const grid = gridTexture();
-  const level = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({ map: grid, vertexColors: true }));
-  level.matrixAutoUpdate = false;
-  scene.add(level);
+  const ground = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({ map: grid, vertexColors: true }));
+  ground.matrixAutoUpdate = false;
+  scene.add(ground);
   let shownMap = '', detail = false, current: GameMap | null = null, panels: THREE.Texture | null = null;
   function setDetail(on: boolean) {
     if (on === detail) return;
     detail = on;
-    level.material.map = on ? (panels ??= panelTexture()) : grid;
+    ground.material.map = on ? (panels ??= panelTexture()) : grid;
     if (current) setMap(current);
   }
   function setMap(map: GameMap) {
@@ -99,8 +107,8 @@ export function createView(canvas: HTMLCanvasElement) {
     const [x, z, w, d, color] = map.floor;
     geos.push(worldBox(w, 1, d, color).translate(x, -0.5, z));
     for (const [px, pz, pw, pd, c] of map.paint ?? []) geos.push(worldBox(pw, 0.04, pd, c).translate(px, 0, pz));
-    level.geometry.dispose();
-    level.geometry = mergeGeometries(geos);
+    ground.geometry.dispose();
+    ground.geometry = mergeGeometries(geos);
   }
 
   const lambert = (c: number) => new THREE.MeshLambertMaterial({ color: c });
@@ -108,62 +116,136 @@ export function createView(canvas: HTMLCanvasElement) {
     const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); return o;
   };
 
-  const bodyMat = lambert(0xd8453c), headMat = lambert(0xffc933);
-  const bodyGeo = new THREE.BoxGeometry(0.66, 1.45, 0.44), headGeo = new THREE.BoxGeometry(0.36, 0.37, 0.36);
-  const targets: THREE.Group[] = [];
-  const syncTargets = (s: State, alpha: number) => {
-    s.targets.forEach((t, i) => {
-      let g = targets[i];
-      if (!g) {
-        g = new THREE.Group();
-        const body = new THREE.Mesh(bodyGeo, bodyMat); body.position.y = 0.725;
-        const head = new THREE.Mesh(headGeo, headMat); head.position.y = 1.635;
-        g.add(body, head); scene.add(g); targets[i] = g;
-      }
-      g.position.set(t.px + (t.x - t.px) * alpha, t.y, t.z);
-      g.visible = t.dead <= 0 || t.dead > 1.2;
-      g.rotation.x = t.dead > 0 ? -(1.5 - t.dead) / 0.3 * 1.5 : 0;
-    });
-  };
-
-  const teamColors = [0xe07a2f, 0x3f7fe0, 0x8b4fd6, 0x2fa56a, 0xd9588f, 0x2bb3c4, 0xe3c23c, 0xc94f4f].map(lambert);
+  // ---- people ----
+  const TEAMS = [0xe07a2f, 0x3f7fe0, 0x8b4fd6, 0x2fa56a, 0xd9588f, 0x2bb3c4, 0xe3c23c, 0xc94f4f];
   const gunMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const shieldFlash = new THREE.MeshBasicMaterial({ color: 0x7fe4ff }), hurtFlash = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const actors: { g: THREE.Group; body: THREE.Mesh; head: THREE.Mesh; gun: THREE.Mesh; flash: number; id: number }[] = [];
-  function syncActor(i: number, p: Player, team: number, alpha: number, dt: number) {
-    let a = actors[i];
-    if (!a) {
-      const g = new THREE.Group(); g.rotation.order = 'YXZ';
-      const body = new THREE.Mesh(bodyGeo, teamColors[0]), head = new THREE.Mesh(headGeo, headMat), gun = new THREE.Mesh(gunGeometry('vx9'), gunMat);
-      gun.position.set(0.27, 1.15, -0.32); gun.scale.setScalar(1.15);
-      g.add(body, head, gun); scene.add(g);
-      a = actors[i] = { g, body, head, gun, flash: 0, id: p.id };
+  const shieldFlash = new THREE.Color(0x7fe4ff), hurtFlash = new THREE.Color(0xffffff);
+  let level: Level = 'high', crowd = false;
+  // a soft dark spot under everyone, so they stand on the ground instead of floating over it
+  const shade = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    vertexShader: 'varying vec2 at; void main() { at = position.xz; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'varying vec2 at; void main() { gl_FragColor = vec4(0.05, 0.06, 0.1, 0.42 * (1.0 - smoothstep(0.15, 1.0, length(at)))); }',
+  }), 40);
+  shade.frustumCulled = false; shade.count = 0; scene.add(shade);
+  const spot = new THREE.Matrix4();
+  const shadow = (x: number, y: number, z: number, r: number) => { if (shade.count < 40) shade.setMatrixAt(shade.count++, spot.makeScale(r, 1, r).setPosition(x, y + 0.03, z)); };
+
+  function setQuality(l: Level) {
+    level = l; setDetail(QUALITY[l].surfaces); resize();
+    return Promise.all(KINDS.map(k => loadBody(k, l))).then(warm);
+  }
+  /** Draws each character once, tiny, so the first one to run round a corner doesn't cause a stutter. */
+  function warm() {
+    const all = KINDS.map(k => { const b = new Body(); b.wear(k, level); b.pose(still()); b.root.scale.setScalar(0.001); b.root.position.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3())); scene.add(b.root); return b; });
+    renderer.render(scene, camera);
+    for (const b of all) scene.remove(b.root);
+  }
+
+  interface Actor { body: Body; gun: THREE.Mesh; move: Move; flash: number; id: number; x: number; y: number; z: number; vx: number; vz: number; }
+  const makeActor = (into: THREE.Scene): Actor => {
+    const body = new Body(), g = new THREE.Mesh(gunGeometry('vx9'), gunMat);
+    body.gun = g; body.root.add(g); body.root.rotation.order = 'YXZ'; body.root.visible = false; into.add(body.root);
+    return { body, gun: g, move: still(), flash: 0, id: -1, x: 0, y: 0, z: 0, vx: 0, vz: 0 };
+  };
+  const toward = (a: number, b: number, k: number) => a + (b - a) * k;
+  /** Works out how someone is moving from where they were last frame, so it is the same for bots, friends and your own guests. */
+  function follow(a: Actor, x: number, y: number, z: number, yaw: number, dt: number) {
+    const m = a.move;
+    if (dt > 0) {
+      const vx = (x - a.x) / dt, vz = (z - a.z) / dt, k = 1 - Math.exp(-16 * dt), jumped = Math.hypot(x - a.x, z - a.z) > 2;
+      if (jumped) a.vx = a.vz = 0; else { a.vx = toward(a.vx, vx, k); a.vz = toward(a.vz, vz, k); }
     }
-    a.id = p.id;
-    const h = height(p), k = (h - 0.35) / 1.45;
-    a.body.scale.y = k; a.body.position.y = 0.725 * k; a.head.position.y = h - 0.165;
-    // lean the head and gun out to where they can actually be hit
-    const e = p.lean ? eyePos(p) : null, out = e ? (e[0] - p.x) * Math.cos(p.yaw) - (e[2] - p.z) * Math.sin(p.yaw) : 0;
-    a.head.position.x = out; a.head.rotation.z = -out * 0.4; a.body.position.x = out * 0.4; a.body.rotation.z = -Math.atan2(out * 0.8, 1.45 * k);
-    a.gun.position.x = 0.27 * (out < -0.05 ? -1 : 1) + out * 0.8;
-    a.gun.position.y = h - 0.65; a.gun.geometry = gunGeometry(gunId(p));
-    a.g.position.set(p.px + (p.x - p.px) * alpha, p.py + (p.y - p.py) * alpha, p.pz + (p.z - p.pz) * alpha);
-    a.g.rotation.set(p.dead > 0 ? Math.min(1.5, (2.5 - p.dead) * 6) : 0, p.yaw, 0);
-    a.g.visible = p.dead <= 0 || p.dead > 1.4;
-    a.flash -= dt;
-    if (a.flash <= 0) a.body.material = teamColors[team % teamColors.length];
+    a.x = x; a.y = y; a.z = z;
+    const sin = Math.sin(yaw), cos = Math.cos(yaw), speed = Math.hypot(a.vx, a.vz);
+    m.ahead = -a.vx * sin - a.vz * cos; m.right = a.vx * cos - a.vz * sin; m.time += dt;
+    if (speed > 0.3) m.phase += (6 + Math.min(speed, 10) * 1.05) * dt;
+    a.body.root.position.set(x, y, z);
+    return speed;
+  }
+  const last = new Map<number, Actor>(), actors: Actor[] = Array.from({ length: 8 }, () => makeActor(scene));
+  function syncActor(a: Actor, p: Player, team: number, alpha: number, dt: number) {
+    const m = a.move, ease = (k: number) => 1 - Math.exp(-k * dt), root = a.body.root;
+    const speed = follow(a, p.px + (p.x - p.px) * alpha, p.py + (p.y - p.py) * alpha, p.pz + (p.z - p.pz) * alpha, p.yaw, dt);
+    const sliding = p.crouched && speed > 4.4, air = !p.grounded && p.mantle <= 0;
+    m.slide = toward(m.slide, +sliding, ease(16)); m.crouch = toward(m.crouch, +(p.crouched && !sliding), ease(18)); m.air = toward(m.air, +air, ease(air ? 9 : 20));
+    m.pitch = p.pitch + p.recoilPitch;
+    const e = p.lean ? eyePos(p) : null;
+    m.lean = e ? (e[0] - p.x) * Math.cos(p.yaw) - (e[2] - p.z) * Math.sin(p.yaw) : 0;
+    root.visible = p.dead <= 0 || p.dead > 1.4;
+    if (!root.visible) return;
+    root.rotation.set(p.dead > 0 ? Math.min(1.5, (2.5 - p.dead) * 6) : 0, p.yaw, 0);
+    if (p.dead > 0) root.position.y += 0.12;
+    const id = gunId(p); a.gun.geometry = gunGeometry(id);
+    a.body.wear(KINDS[p.look] ?? 'human', level); a.body.setTeam(TEAMS[team % TEAMS.length]);
+    a.flash -= dt; if (a.flash <= 0) a.body.flash(hurtFlash, 0);
+    a.body.pose(m, muzzleZ(id));
+    if (p.dead <= 0 && !air) shadow(root.position.x + m.lean * 0.4 * Math.cos(p.yaw), root.position.y, root.position.z - m.lean * 0.4 * Math.sin(p.yaw), 0.52);
   }
   let showGun = true;
   let me = 0; // whose eyes we look through
   function syncPlayers(s: State, alpha: number, dt: number) {
-    let n = 0;
-    for (const p of s.players) if (p.id !== me && !p.gone) syncActor(n++, p, p.id, alpha, dt);
-    for (const d of s.decoys) syncActor(n++, d, d.decoyOf, alpha, dt);
-    for (; n < actors.length; n++) actors[n].g.visible = false;
+    const here = [...s.players.filter(p => p.id !== me && !p.gone), ...s.decoys];
+    // everyone keeps the same body from frame to frame, or their stride would jump
+    for (const [id, a] of last) if (!here.some(p => p.id === id)) { a.body.root.visible = false; last.delete(id); }
+    for (const p of here) {
+      let a = last.get(p.id);
+      if (!a) {
+        const used = [...last.values()]; a = actors.find(q => !used.includes(q)); if (!a) actors.push(a = makeActor(scene));
+        a.id = p.id; a.x = p.x; a.y = p.y; a.z = p.z; a.vx = a.vz = 0; a.flash = 0; a.body.flash(hurtFlash, 0); last.set(p.id, a);
+      }
+      syncActor(a, p, p.decoyOf >= 0 ? p.decoyOf : p.id, alpha, dt);
+    }
+  }
+  /** Speed test only: eight runners right in front of the camera. */
+  function syncCrowd(dt: number) {
+    last.clear();
+    const sin = Math.sin(camera.rotation.y), cos = Math.cos(camera.rotation.y);
+    actors.forEach((a, i) => {
+      const x = (i % 4 - 1.5) * 1.3, z = i < 4 ? 3.2 : 5; a.body.root.visible = i < 8; if (i > 7) return;
+      a.body.wear(KINDS[i % 3], level); a.body.setTeam(TEAMS[i]); a.body.flash(hurtFlash, 0); a.move = { ...still(), ahead: 6, phase: a.move.phase + 0.1 + dt };
+      a.body.root.position.set(camera.position.x - sin * z + cos * x, camera.position.y - 1.65, camera.position.z - cos * z - sin * x); a.body.root.rotation.set(0, camera.rotation.y + Math.PI, 0);
+      a.body.pose(a.move); shadow(a.body.root.position.x, a.body.root.position.y, a.body.root.position.z, 0.52);
+    });
   }
   function flashActor(id: number, shielded: boolean) {
-    const a = actors.find(q => q.id === id);
-    if (a) { a.body.material = shielded ? shieldFlash : hurtFlash; a.flash = 0.06; }
+    const a = last.get(id);
+    if (a) { a.body.flash(shielded ? shieldFlash : hurtFlash, 0.8); a.flash = 0.06; }
+  }
+  const dummies: Actor[] = []; // the target range uses robots, so practice is against the real shape
+  const syncTargets = (s: State, alpha: number, dt: number) => {
+    s.targets.forEach((t, i) => {
+      const a = dummies[i] ??= makeActor(scene), root = a.body.root;
+      follow(a, t.px + (t.x - t.px) * alpha, t.y, t.z, Math.PI, dt);
+      root.visible = t.dead <= 0 || t.dead > 1.2; if (!root.visible) return;
+      root.rotation.set(t.dead > 0 ? (1.5 - t.dead) / 0.3 * 1.5 : 0, Math.PI, 0);
+      a.body.wear('robot', level); a.body.setTeam(0xd8453c); a.body.pose(a.move);
+      if (t.dead <= 0) shadow(t.x, t.y, t.z, 0.52);
+    });
+    for (let i = s.targets.length; i < dummies.length; i++) dummies[i].body.root.visible = false;
+  };
+
+  // ---- the character picker in the menu ----
+  const stand = new THREE.Scene(); stand.background = new THREE.Color(0x262d3a); stand.fog = new THREE.Fog(0xffffff, 45, 120);
+  {
+    const [sky2, sun] = lights(); sun.position.set(-0.9, 1.4, -1.6); const rim = new THREE.DirectionalLight(0x9fc8ff, 1.4); rim.position.set(1.4, 0.8, 1.6); stand.add(sky2, sun, rim);
+  }
+  const standCam = new THREE.PerspectiveCamera(27, 1, 0.1, 30), models: Actor[] = [];
+  /** Draws one character into a small canvas on the page. Runs before the game's own frame, which paints over it. */
+  function preview(out: HTMLCanvasElement, look: number, chosen: boolean, dt: number) {
+    const w = out.clientWidth, h = out.clientHeight, ratio = renderer.getPixelRatio(), W = Math.floor(w * ratio), H = Math.floor(h * ratio);
+    if (!w || w > innerWidth || h > innerHeight) return;
+    if (out.width !== W || out.height !== H) { out.width = W; out.height = H; }
+    const a = models[look] ??= makeActor(stand), m = a.move;
+    models.forEach((q, i) => { if (q) q.body.root.visible = i === look; });
+    m.time += dt; m.ahead = toward(m.ahead, chosen ? 5.5 : 0, 1 - Math.exp(-7 * dt)); if (m.ahead > 0.3) m.phase += (6 + m.ahead) * dt;
+    a.body.root.rotation.y = chosen ? -0.55 + Math.sin(m.time * 0.5) * 0.5 : -0.45;
+    a.body.wear(KINDS[look], level); a.body.setTeam(TEAMS[me % TEAMS.length]); a.body.pose(m);
+    standCam.aspect = w / h; standCam.position.set(0, 1.2, -4.5); standCam.lookAt(0, 0.92, 0); standCam.updateProjectionMatrix();
+    renderer.setViewport(0, innerHeight - h, w, h); renderer.setScissor(0, innerHeight - h, w, h); renderer.setScissorTest(true);
+    renderer.clear(); renderer.render(stand, standCam);
+    renderer.setScissorTest(false); renderer.setViewport(0, 0, innerWidth, innerHeight);
+    out.getContext('2d')!.drawImage(canvas, 0, 0, W, H, 0, 0, W, H);
   }
 
   // Viewmodel: separate scene with its own FOV so the gun never clips into walls.
@@ -309,8 +391,8 @@ export function createView(canvas: HTMLCanvasElement) {
 
   let lastY = 0, stairs = 0, bobT = 0, swayX = 0, swayY = 0, landDip = 0, roll = 0, fovKick = 0, eye = 1.65;
 
-  function resize(scale: number) {
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5) * scale);
+  function resize() {
+    renderer.setPixelRatio(Math.min(devicePixelRatio, QUALITY[level].sharp) * QUALITY[level].scale);
     renderer.setSize(innerWidth, innerHeight);
     camera.aspect = vmCam.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix(); vmCam.updateProjectionMatrix();
@@ -362,8 +444,11 @@ export function createView(canvas: HTMLCanvasElement) {
     flashT -= dt; flash.visible = flashT > 0; flash.scale.setScalar(1 - a * 0.5);
 
     effects(w, alpha, dt);
-    syncTargets(w, alpha);
-    syncPlayers(w, alpha, dt);
+    camera.updateMatrixWorld();
+    shade.count = 0;
+    syncTargets(w, alpha, dt);
+    crowd ? syncCrowd(dt) : syncPlayers(w, alpha, dt);
+    shade.visible = shade.count > 0 && QUALITY[level].shadows; shade.instanceMatrix.needsUpdate = true;
     gun.visible = showGun && s.dead <= 0 && !(g.scope && s.ads > 0.85);
 
     renderer.info.autoReset = false; renderer.info.reset();
@@ -388,8 +473,9 @@ export function createView(canvas: HTMLCanvasElement) {
   }
   function timeEnd() { if (asking) { gl.endQuery(ext.TIME_ELAPSED_EXT); asking = false; } }
 
-  /** Draws the scene as fast as possible, ignoring the screen's refresh rate. Returns milliseconds per frame. */
+  /** Draws the scene with eight people in view as fast as possible, ignoring the screen's refresh rate. Returns milliseconds per frame. */
   function speedTest(w: State, hfov: number, eyeAt: number, ms: number) {
+    crowd = true;
     const s = w.players[me], keep = [s.yaw, s.pitch], dot = new Uint8Array(4), each: number[] = [];
     const draw = (n: number) => { s.yaw = n * 0.11; frame(w, 1, 0.001, hfov, eyeAt, 0, 0, 1, [0, 0, 0]); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, dot); };
     const hadGun = showGun; showGun = true;
@@ -397,10 +483,10 @@ export function createView(canvas: HTMLCanvasElement) {
     for (let i = 0; i < 30; i++) draw(i); // warm up
     const end = performance.now() + ms;
     for (let i = 0; performance.now() < end; i++) { const t = performance.now(); draw(i); each.push(performance.now() - t); }
-    [s.yaw, s.pitch] = keep; testing = false; showGun = hadGun;
+    [s.yaw, s.pitch] = keep; testing = false; showGun = hadGun; crowd = false; last.clear();
     each.sort((a, b) => a - b);
     return { average: each.reduce((a, b) => a + b, 0) / each.length, slow: each[Math.floor(each.length * 0.99)] };
   }
 
-  return { strand, showGun: (v: boolean) => { showGun = v; }, setMap, setDetail, speedTest, gpu: () => gpuMs, setMe: (id: number) => { me = id; }, frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
+  return { strand, showGun: (v: boolean) => { showGun = v; }, setMap, setQuality, preview, speedTest, gpu: () => gpuMs, setMe: (id: number) => { me = id; }, frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
 }

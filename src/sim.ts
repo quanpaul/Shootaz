@@ -69,6 +69,7 @@ export function createPlayer(id: number, name: string, x: number, z: number) {
     gone: false, // left the game; the slot is kept so nobody else's number changes
     points: 0, owned: ['vx9'] as GunId[],
     kills: 0, deaths: 0, shots: 0, hits: 0,
+    look: id % 3, // which character: human, robot, alien
     decoyOf: -1, life: 0, // only used by decoys, which are fake players
   };
 }
@@ -426,6 +427,27 @@ export function buy(w: State, s: Player, id: GunId | GearId): string {
 const dirOf = (yaw: number, pitch: number): Vec => [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
 const at = (o: Vec, d: Vec, t: number): Vec => [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
 
+// The shape shots are tested against. It is the same for every character and round, so neither your pick nor the way you face
+// makes you easier to hit. Sizes in metres: head ball, chest and leg columns.
+export const HIT = { head: 0.17, chest: 0.29, legs: 0.22 };
+function rayBall(o: number[], d: number[], x: number, y: number, z: number, r: number) {
+  const a = o[0] - x, b = o[1] - y, c = o[2] - z, k = a * d[0] + b * d[1] + c * d[2], q = k * k - (a * a + b * b + c * c - r * r);
+  if (q < 0) return Infinity;
+  const s = Math.sqrt(q); return -k + s < 0 ? Infinity : Math.max(0, -k - s);
+}
+function rayColumn(o: number[], d: number[], x: number, z: number, r: number, low: number, high: number) {
+  let near = 0, far = Infinity;
+  const a = o[0] - x, c = o[2] - z, flat = d[0] * d[0] + d[2] * d[2], in2 = a * a + c * c - r * r;
+  if (flat < 1e-9) { if (in2 > 0) return Infinity; }
+  else {
+    const k = a * d[0] + c * d[2], q = k * k - flat * in2; if (q < 0) return Infinity;
+    const s = Math.sqrt(q); near = Math.max(near, (-k - s) / flat); far = (-k + s) / flat;
+  }
+  if (Math.abs(d[1]) < 1e-9) { if (o[1] < low || o[1] > high) return Infinity; }
+  else { const p = (low - o[1]) / d[1], t = (high - o[1]) / d[1]; near = Math.max(near, Math.min(p, t)); far = Math.min(far, Math.max(p, t)); }
+  return near > far ? Infinity : near;
+}
+
 // Result of the last trace, reused so shooting allocates little.
 const R = { dist: 0, far: 0, hit: 'none' as Hit, body: null as Body | null, box: null as Box | null };
 function trace(w: State, skip: Body | null, o: Vec, d: Vec, max: number, bodies = true, done?: Body[], pad = 0) {
@@ -437,13 +459,12 @@ function trace(w: State, skip: Body | null, o: Vec, d: Vec, max: number, bodies 
   }
   if (!bodies) return;
   const test = (b: Body, h: number, ox: number, oz: number) => {
-    const { x, y, z } = b, neck = y + h - 0.35;
-    // a leaning player exposes the head fully out to the side, and the chest half as far
-    const chest = neck - 0.55;
-    const head = rayBox(o, d, [x + ox - 0.18 - pad, neck, z + oz - 0.18 - pad], [x + ox + 0.18 + pad, y + h + 0.02 + pad, z + oz + 0.18 + pad]);
+    const { x, y, z } = b, waist = y + h - 0.9;
+    // a leaning player exposes the head fully out to the side, the chest a bit more than half as far and the legs less
+    const head = rayBall(o, d, x + ox, y + h - 0.15, z + oz, HIT.head + pad);
     const body = Math.min(
-      rayBox(o, d, [x + ox / 2 - 0.33 - pad, chest, z + oz / 2 - 0.25 - pad], [x + ox / 2 + 0.33 + pad, neck, z + oz / 2 + 0.25 + pad]),
-      rayBox(o, d, [x - 0.33 - pad, y, z - 0.25 - pad], [x + 0.33 + pad, chest, z + 0.25 + pad]));
+      rayColumn(o, d, x + ox * 0.6, z + oz * 0.6, HIT.chest + pad, waist, y + h - 0.29),
+      rayColumn(o, d, x + ox * 0.35, z + oz * 0.35, HIT.legs + pad, y, waist));
     if (Math.min(head, body) >= R.dist) return;
     R.dist = Math.min(head, body); R.hit = head < body ? 'head' : 'body'; R.body = b; R.box = null;
   };
@@ -665,7 +686,7 @@ function useInstant(w: State, s: Player, slot: number) {
     rebuild(w);
     w.events.push({ p: s.id, type: 'place' });
   } else if (id === 'decoy') {
-    const f = createPlayer(1000 + (rand(w) * 1e6 | 0), s.name, s.x, s.z);
+    const f = createPlayer(1000 + (rand(w) * 1e6 | 0), s.name, s.x, s.z); f.look = s.look;
     Object.assign(f, { y: s.y, px: s.x, py: s.y, pz: s.z, yaw: s.yaw, slots: [...s.slots], cur: s.cur, decoyOf: s.id, life: 6, health: 60, shield: 0 });
     w.decoys.push(f);
     w.events.push({ p: s.id, type: 'place' });
@@ -915,9 +936,9 @@ function respawn(w: State, s: Player) {
     if (score > bestD) { bestD = score; best = sp; }
   }
   const fresh = createPlayer(s.id, s.name, best[0], best[1]);
-  const { kills, deaths, shots, hits, points, owned, slots, cur, gear } = s;
+  const { kills, deaths, shots, hits, points, owned, slots, cur, gear, look } = s;
   const ammo = slots.map(g => g ? gunInfo(g).mag : 0);
-  Object.assign(s, fresh, { kills, deaths, shots, hits, points, owned, slots, cur, gear, ammo });
+  Object.assign(s, fresh, { kills, deaths, shots, hits, points, owned, slots, cur, gear, ammo, look });
   // a dead player's charges don't outlive them, but thrown grenades do
   w.projs = w.projs.filter(p => p.owner !== s.id || (p.kind !== 'sticky' && p.kind !== 'disc'));
   w.events.push({ p: s.id, type: 'spawn' });
