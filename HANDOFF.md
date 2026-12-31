@@ -111,7 +111,7 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 `npm install`, `npm run dev`, `npm test`, `npm run build`. Commit the rebuilt `docs/index.html` with source changes.
 
 ## Known gaps
-- Multiplayer: PeerJS's free server introduces players and has no uptime promise; there is no relay, so some strict networks can't connect. Testing helpers: set `shootaz-lag` (`{"ms":60,"jitter":25}`) or `shootaz-broker` in localStorage. Hosts could cheat; fine among friends.
+- Multiplayer: PeerJS's free server introduces players and has no uptime promise; PeerJS also lists a free shared relay by default, but whether it works is unchecked, so some strict networks may not connect (Cloudflare's relay, 1,000 GB free a month, is the suggested replacement). Testing helpers: set `shootaz-lag` (`{"ms":60,"jitter":25}`) or `shootaz-broker` in localStorage. Hosts could cheat; fine among friends.
 - Bots don't lean.
 - Bots use stairs and drop off edges, but don't jump onto crates.
 - Headless Chrome has no GPU, so frame rate has to come from the owner's machine.
