@@ -15,9 +15,9 @@ export const MOVE = {
 export const GUN = {
   name: 'VX-9 Rifle',
   mag: 30, interval: 0.08, reload: 1.6,
-  body: 22, head: 38,
+  body: 15, head: 25,
   adsTime: 0.18, sprintToFire: 0.12,
-  hipSpread: 1.8, moveSpread: 1.2, airSpread: 2.0, adsSpread: 0.05,
+  hipSpread: 0.7, moveSpread: 0.2, airSpread: 0.5, adsSpread: 0,
   kickPitch: 0.46, adsKickScale: 0.75,
   // Horizontal kick per shot. A fixed pattern, so it can be learned.
   yawPattern: [0, 0.05, 0.08, 0.1, 0.14, 0.18, 0.12, 0, -0.14, -0.22, -0.26, -0.2, -0.1, 0.06, 0.18, 0.26, 0.22, 0.12, -0.08, -0.2, -0.24, -0.14, 0.04, 0.18, 0.24, 0.16, -0.04, -0.18, -0.2, -0.1],

@@ -55,9 +55,9 @@ for (const key of ['hitFx', 'headFx']) {
 }
 
 // ---- key bindings ----
-const ACTIONS = { forward: 'Forward', back: 'Back', left: 'Left', right: 'Right', jump: 'Jump / mantle', sprint: 'Sprint', crouch: 'Crouch / slide', reload: 'Reload', shoulder: 'Swap shoulder', lean: 'Peek / lean (hold)' };
+const ACTIONS = { forward: 'Forward', back: 'Back', left: 'Left', right: 'Right', jump: 'Jump / mantle', sprint: 'Sprint', crouch: 'Crouch / slide', reload: 'Reload', leanLeft: 'Lean left (hold)', leanRight: 'Lean right (hold)' };
 type Action = keyof typeof ACTIONS;
-const DEFAULTS: Record<Action, string[]> = { forward: ['KeyW'], back: ['KeyS'], left: ['KeyA'], right: ['KeyD'], jump: ['Space'], sprint: ['ShiftLeft', 'ShiftRight'], crouch: ['KeyC', 'ControlLeft'], reload: ['KeyR'], shoulder: ['KeyX'], lean: ['AltLeft'] };
+const DEFAULTS: Record<Action, string[]> = { forward: ['KeyW'], back: ['KeyS'], left: ['KeyA'], right: ['KeyD'], jump: ['Space'], sprint: ['ShiftLeft', 'ShiftRight'], crouch: ['KeyC', 'ControlLeft'], reload: ['KeyR'], leanLeft: ['KeyQ'], leanRight: ['KeyE'] };
 const binds = structuredClone(DEFAULTS);
 try {
   const saved = JSON.parse(localStorage.getItem('shootaz-binds') ?? '{}');
@@ -89,7 +89,7 @@ let playing = false;
 const keys = new Set<string>();
 const mouse = [false, false, false];
 const queued = new Set<Action>(); // presses that must survive until the next sim tick
-let fireQ = false, shoulder = 1;
+let fireQ = false;
 let dx = 0, dy = 0, frameDX = 0, frameDY = 0;
 
 $('play').onclick = async () => {
@@ -124,7 +124,6 @@ addEventListener('keydown', e => {
   keys.add(e.code);
   for (const a of Object.keys(binds) as Action[]) if (binds[a].includes(e.code)) {
     queued.add(a);
-    if (a === 'shoulder') shoulder = -shoulder;
   }
 });
 addEventListener('keyup', e => { if (playing) e.preventDefault(); keys.delete(e.code); });
@@ -140,7 +139,7 @@ function readInput() {
   input.crouchPressed = queued.has('crouch'); input.jumpPressed = queued.has('jump');
   input.reloadPressed = queued.has('reload');
   input.fire = mouse[0] || fireQ; input.ads = mouse[2];
-  input.lean = held('lean') ? shoulder : 0;
+  input.lean = +held('leanRight') - +held('leanLeft');
 }
 
 let hitT = 0, feedT = 0, hurtT = 0, stepDist = 0, attacker = -1;
@@ -235,7 +234,7 @@ function loop(now: number) {
     }
   }
   const s = world.players[0];
-  view.frame(world, playing ? acc / TICK : 1, dt, settings.fov, eyeHeight(s), frameDX, frameDY, shoulder);
+  view.frame(world, playing ? acc / TICK : 1, dt, settings.fov, eyeHeight(s), frameDX, frameDY, input.lean < 0 && !s.sprinting && !s.sliding ? -1 : 1);
 
   hitT -= dt; feedT -= dt;
   $('hitm').style.opacity = hitT > 0 ? '1' : '0';
