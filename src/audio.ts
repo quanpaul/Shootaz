@@ -121,6 +121,7 @@ export const sfx = {
   pickup() { tone(0.2, 0.08, 700, 1100, 'triangle'); },
   catch() { noise(0.3, 0.05, 2400, 'bandpass'); tone(0.2, 0.06, 900, 600, 'triangle'); },
   buy() { tone(0.2, 0.09, 660, 660, 'triangle'); tone(0.22, 0.14, 990, 990, 'triangle', 0.07); },
+  reveal() { [523, 659, 784, 1047].forEach((f, i) => tone(0.2, 0.3, f, f, 'triangle', 0.08 + i * 0.075)); noise(0.12, 0.5, 6000, 'highpass', 0.1); },
   deny() { tone(0.2, 0.12, 180, 140, 'square'); },
   tick() { noise(0.08, 0.02, 3000, 'bandpass'); },
   dry() { noise(0.2, 0.03, 3000, 'bandpass'); },

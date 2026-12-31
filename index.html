@@ -55,12 +55,21 @@
   #guns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
   #gear{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
   #shop h3{margin:8px 0 4px;font-size:15px}
-  .card{display:grid;grid-template-columns:1fr auto;gap:2px 8px;text-align:left;margin:0 0 6px;padding:8px 10px;background:#262d3a;border:2px solid #262d3a;font-weight:400;min-height:58px;align-content:start}
-  .card b{font-size:15px} .card i{font-style:normal;font-weight:700;font-size:13px;color:#ffd257} .card span{grid-column:1/3;font-size:12.5px;line-height:1.3;opacity:.8}
-  #gear .card{margin:0}
+  #shopDetail{display:flex;align-items:baseline;gap:12px;background:#1a202b;border-radius:6px;padding:9px 12px;min-height:22px;font-size:15px}
+  #shopName:empty,#shopCost:empty{display:none} #shopCost{color:#ffd257}
+  #guns .card{height:78px} #gear .card{height:70px;margin:0} #gear{grid-template-columns:repeat(7,minmax(0,1fr))}
+  .card{position:relative;display:flex;align-items:flex-end;justify-content:space-between;gap:6px;text-align:left;margin:0 0 6px;padding:6px 9px;background:#262d3a;border:2px solid #262d3a;overflow:hidden;font-size:13.5px;line-height:1.15}
+  .card .pic{position:absolute;inset:5px 8px 25px;display:flex;justify-content:center} .card svg{height:100%;max-width:100%}
+  .card b,.card i{position:relative;white-space:nowrap} .card i{font-style:normal;color:#ffd257}
+  #gear .card{font-size:12.5px} #gear .card i{position:absolute;top:5px;right:7px}
   .card.top{border-color:#e07a2f}
   .card[data-s=can]{background:#33506e} .card[data-s=have]{background:#2c6147} .card[data-s=own]{background:#27473a}
-  .card[data-s=lock] b,.card[data-s=lock] span,.card[data-s=poor] b,.card[data-s=poor] span{opacity:.5} .card[data-s=lock] i,.card[data-s=poor] i{color:#a9b2c0}
+  .card[data-s=lock] .pic,.card[data-s=poor] .pic{opacity:.55} .card[data-s=lock] i,.card[data-s=poor] i{color:#a9b2c0}
+  .card[data-s=mystery]{background:#323d4f;border-color:#323d4f} .card.top[data-s=mystery]{border-color:#7a4a28}
+  .card[data-s=mystery] .pic{filter:brightness(0)} .card[data-s=mystery] b{color:#b4bdcb}
+  .card[data-s=mystery]:hover,.card[data-s=mystery]:focus{background:#46546b}
+  .card.new{animation:reveal .7s backwards} @keyframes reveal{0%{filter:brightness(0);transform:scale(.94)}45%{filter:brightness(2.6);transform:scale(1.05)}100%{filter:none;transform:none}}
+  @media(prefers-reduced-motion:reduce){.card.new{animation:none}}
   button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,.card:focus{outline:3px solid #fff;outline-offset:1px}
   .keys{font-size:13px;line-height:1.7;opacity:.8}
 </style>
@@ -87,14 +96,21 @@
 <div class="hud" id="banner"></div>
 <div id="shop"><div id="shopIn">
   <div id="shopTop"><h2>Shop</h2><span id="shopPoints"></span><span id="shopNote" aria-live="polite"></span><button id="closeShop">Close</button></div>
+  <div id="shopDetail"><b id="shopName"></b><b id="shopCost"></b><span id="shopInfo"></span></div>
   <div id="guns"></div><h3>Equipment (carry two)</h3><div id="gear"></div>
 </div></div>
 <div id="menu"><div id="panel">
-  <h1>SHOOTAZ</h1><div class="keys">Prototype 6: shop, 16 guns, equipment, controllers</div>
+  <h1>SHOOTAZ</h1><div class="keys">Prototype 7: mystery shop</div>
   <button id="play">CLICK TO PLAY</button>
   <label>Mode <select id="mode"><option value="match">Deathmatch vs bots</option><option value="range">Target range</option></select></label>
   <label>Bot skill <select id="skill"><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select></label>
   <label>Bots <select id="bots"><option>3</option><option>4</option><option>5</option></select></label>
+  <details open id="help"><summary>Controls</summary>
+  <div class="keys"><b>Keyboard:</b> WASD move · Shift sprint · Space jump · C crouch · R reload · B shop<br><b>Mouse:</b> left fires · right aims</div></details>
+  <details><summary>More controls</summary>
+  <div class="keys"><b>Keyboard:</b> G and F use equipment (hold, let go to throw) · X or mouse wheel switches gun · Q and E lean · crouch while sprinting to slide<br>
+  <b>Controller:</b> LT aim · RT fire · A jump · B crouch or slide · X reload · Y switch gun · LB and RB equipment · click left stick to sprint · while aiming, click a stick to lean · View or D-pad up for the shop. PlayStation buttons match by position.</div></details>
+  <details><summary>Settings</summary>
   <label>Hitmarker sound <select id="hitFx"></select></label>
   <label>Sensitivity <input type="range" id="sens" min="0.2" max="4" step="0.05"><span></span></label>
   <label>ADS sensitivity <input type="range" id="adsSens" min="0.3" max="1.5" step="0.05"><span></span></label>
@@ -106,9 +122,13 @@
   <label>Render scale <input type="range" id="scale" min="0.5" max="1" step="0.05"><span></span></label>
   <label>Volume <input type="range" id="vol" min="0" max="1" step="0.05"><span></span></label>
   <button class="alt" id="full">Toggle fullscreen (stops Ctrl+W closing the tab)</button>
+  </details>
   <details><summary>Key bindings</summary><div id="binds"></div><button class="alt" id="reset">Reset to defaults</button></details>
-  <div class="keys"><b>Mouse and keyboard:</b> B shop · G and F equipment (hold, let go to throw) · X or wheel switch gun · Q and E lean · sprint then crouch to slide<br>
-  <b>Controller:</b> LT aim · RT fire · A jump · B crouch or slide · X reload · Y switch gun · LB and RB equipment · click left stick to sprint · while aiming, click a stick to lean · View or D-pad up for the shop. PlayStation buttons match by position.</div>
+  <details><summary>Progress</summary>
+    <div class="keys" id="found"></div>
+    <button class="alt" id="showAll">Reveal the whole shop (spoilers)</button>
+    <button class="alt" id="hideAll">Start over as a new player</button>
+  </details>
 </div></div>
 <script type="module" src="/src/main.ts"></script>
 </body>

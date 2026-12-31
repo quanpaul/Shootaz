@@ -1,6 +1,6 @@
 # Shootaz handoff
 
-Written 30 Dec 2026, updated the same day after Prototype 6.
+Written 30 Dec 2026, updated the same day after Prototype 7.
 
 ## The goal
 A browser first-person shooter where movement, aim and gunplay are the main draw. Easy to pick up, fast but not overwhelming, and shared with friends and colleagues by link.
@@ -13,7 +13,7 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 - All work is on branch `prototype-1`. `main` only has the initial commit.
 - The owner plays by opening `docs/index.html` (sent to them as `Shootaz.html`). GitHub Pages was suggested but not confirmed set up.
 - Owner's frame rate: about 165 FPS average, 6.3 ms worst on build 1; still 165 on build 3.
-- **Build 6 (shop, guns, equipment, controllers) has not had owner feedback yet.** Build 5 got a brief "I like it so far"; whether the low bloom is too strong is still open.
+- **Build 6 (shop, guns, equipment, controllers)** got a "very nice" but no detailed notes. **Build 7 (mystery shop) has not had owner feedback yet.** Build 5 got a brief "I like it so far"; whether the low bloom is too strong is still open.
 
 ## What's in the game
 - Sprint, crouch, slide, slide-hop, air strafing, mantle, Q / E lean
@@ -51,16 +51,19 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 - **Bloom:** very low so strafe fights feel good. If the gun is too strong, adjust or add distance damage drop-off.
 - **Gear economy instead of classes:** owner's idea, Counter-Strike style. Guns are kept for the match, equipment is used up (owner agreed). Prices aim for: stomping gets a showpiece before halfway, doing well can get one, getting stomped almost never does.
 - **Showpieces are different, not strictly better,** and pay a bonus to whoever kills the carrier, to limit snowballing.
+- **First-time experience is a goal:** keep things simple, uncluttered and intuitive for new players.
+- **Mystery shop:** only the four openers are shown at first; everything else is a blacked-out silhouette whose price shows on hover. Buying an opener in a match reveals its branch for good, and the first one also reveals the basic equipment. The target range only stocks what has been found. Discoveries are saved in the browser; every match still starts with 0 points and no bought guns.
 - **Performance beats looks:** owner is happy to simplify models and graphics for speed.
 - **Sprint-aim slowdown:** keep for now, might go later.
 
 ## Open items
-1. **Owner playtest of build 6.** Ask about prices, favourite and least favourite guns, and controller feel.
-2. **Balance to watch:** in bot-only matches the Overheater gets the most kills per owner and the Kickback Shotgun almost none (bots rarely get that close). Bots are not people, so confirm by playing.
-3. **Map:** next topic the owner wants to discuss.
-4. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives are in the menu. Do not use ripped game audio.
-5. **Multiplayer:** wanted, not built.
-6. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.
+1. **Accounts:** owner wants email + username sign-up that saves progress. Not built: needs hosting and an account service first (Supabase suggested, emailed code instead of a password, guest play kept). `src/progress.ts` holds the object to sync.
+2. **Owner playtest of builds 6 and 7.** Ask about prices, favourite and least favourite guns, and controller feel.
+3. **Balance to watch:** in bot-only matches the Overheater gets the most kills per owner and the Kickback Shotgun almost none (bots rarely get that close). Bots are not people, so confirm by playing.
+4. **Map:** next topic the owner wants to discuss.
+5. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives are in the menu. Do not use ripped game audio.
+6. **Multiplayer:** wanted, not built.
+7. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.
 
 ## Code map
 - `src/config.ts` tuning numbers, gun and equipment tables, prices
@@ -69,7 +72,7 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 - `src/view.ts` Three.js rendering; all projectiles, tracers and effects are two instanced meshes
 - `src/models.ts` gun models, each merged into one mesh
 - `src/audio.ts` synthesized sounds, `src/hitsounds.ts` hitmarker and headshot recipes
-- `src/pad.ts` controllers, `src/shop.ts` buy screen
+- `src/pad.ts` controllers, `src/shop.ts` buy screen, `src/icons.ts` shop pictures, `src/progress.ts` saved discoveries
 - `src/main.ts` input, HUD, menu, game loop
 - `src/world.ts` map boxes, targets, spawns
 - `tests/sim.test.mts` checks every gun, item and shop rule

@@ -6,6 +6,7 @@ import { initAudio, setVolume, sfx } from './audio';
 import { HITS } from './hitsounds';
 import { moveFocus, pad, pollPad } from './pad';
 import { createShop } from './shop';
+import { discover, progress, revealed, setBranches } from './progress';
 
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const canvas = $<HTMLCanvasElement>('game');
@@ -127,11 +128,18 @@ function toggleShop() {
   }
 }
 const shop = createShop($('shop'), (id: GunId | GearId) => {
-  const why = buy(world, world.players[0], id);
+  // mysteries can't be bought blind, and the target range only stocks what you have already found
+  const before = shop.hidden();
+  const why = before.has(id) ? shop.howToReveal(id) + (world.range ? ' in a match' : '') : buy(world, world.players[0], id);
   shop.message = why; why ? sfx.deny() : sfx.buy();
+  if (!why && !world.range && discover(id)) { sfx.reveal(); shop.celebrate(before); drawProgress(); }
   if (why) setTimeout(() => { if (shop.message === why) shop.message = ''; }, 1600);
 });
 $('closeShop').onclick = toggleShop;
+function drawProgress() { $('found').textContent = `${progress.branches.length} of ${BRANCHES.length} branches discovered`; }
+$('showAll').onclick = () => { setBranches(BRANCHES.map(b => b.id)); drawProgress(); };
+$('hideAll').onclick = () => { setBranches([]); drawProgress(); };
+drawProgress();
 
 $('play').onclick = () => {
   initAudio(settings.vol);
@@ -445,7 +453,7 @@ function loop(now: number) {
   const other = s.slots[1 - s.cur];
   const count = g.heat ? (s.locked > 0 ? 'HOT' : '∞') : g.special === 'disc' ? (s.discOut ? '··' : '1') : s.reloading > 0 ? '··' : String(s.ammo[s.cur]);
   // point at the shop only when there is something new to afford
-  const afford = !shopOpen && !world.range && canBuy(world, s) && GUN_IDS.some(id => !s.owned.includes(id) && !needs(world, s, id) && s.points >= priceOf(world, id));
+  const afford = !shopOpen && !world.range && canBuy(world, s) && GUN_IDS.some(id => !s.owned.includes(id) && revealed(id) && !needs(world, s, id) && s.points >= priceOf(world, id));
   const gear = s.gear.map((q, i) => `${label(i ? 'gear2' : 'gear1')}  ${q ? gearInfo(q.id).name + (q.n > 1 ? ` ×${q.n}` : '') : '–'}`).join('\n');
   const hud = `${count}|${held}|${other}|${speed.toFixed(1)}|${board}|${banner}|${s.points}|${afford}|${gear}`;
   if (hud !== hudCache) {
@@ -454,7 +462,7 @@ function loop(now: number) {
     $('gunName').textContent = g.name + (g.mag > 1 ? ` / ${g.mag}` : '');
     $('other').textContent = other ? gunInfo(other).name : '';
     $('gearHud').textContent = gear;
-    $('points').textContent = world.range ? `${label('shop')}: try any gun` : `${s.points} points${afford ? `  ·  ${label('shop')} to buy` : ''}`;
+    $('points').textContent = world.range ? `${label('shop')}: try any gun you have found` : `${s.points} points${afford ? `  ·  ${label('shop')} to buy` : ''}`;
     $('points').className = afford ? 'hud lit' : 'hud';
     $('score').textContent = board;
     $('banner').textContent = banner;

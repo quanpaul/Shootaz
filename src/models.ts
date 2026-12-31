@@ -33,6 +33,7 @@ const PARTS: Record<GunId, Part[]> = {
   echo: [...rifle(B), [0.09, 0.09, 0.03, B, 0, 0.015, -0.3], [0.08, 0.08, 0.03, B, 0, 0.015, -0.38]],
   disc: [[0.07, 0.07, 0.24, D, 0, -0.03, 0.06], [0.16, 0.02, 0.1, M, 0, 0.01, -0.1], ...grip],
 };
+export const gunParts = (id: GunId) => PARTS[id];
 /** How far forward the muzzle flash sits. */
 export const muzzleZ = (id: GunId) => Math.min(...PARTS[id].map(p => p[6] - p[2] / 2)) - 0.04;
 export const hasDot = (id: GunId) => PARTS[id].includes(sight[0]);
