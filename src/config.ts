@@ -98,7 +98,7 @@ export const ECON = {
   calm: 3,                                 // seconds without shooting or being hit before you can buy
 };
 // Abilities everyone has.
-export const DASH = { speed: 23, time: 0.17, after: 9.5, cool: 5 };        // a kill makes it ready again at once
+export const DASH = { speed: 35, time: 0.152, after: 9.5, cool: 5 };        // a kill makes it ready again at once
 export const SIPHON = { time: 3, share: 0.35, cool: 14, max: 100 };        // share of damage dealt that comes back as shield, up to max
 export const NADE = {
   throwSpeed: 18, gravity: 18, fuse: 2.4,

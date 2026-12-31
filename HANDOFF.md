@@ -21,7 +21,7 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 ## What's in the game
 - Sprint, crouch, slide, slide-hop, air strafing, mantle, Q / E lean
 - 100 health + 50 shield, both recover automatically
-- Two abilities for everyone: **Dash** (F, 5 s cooldown, a kill refunds it) and **Siphon** (X, 3 s, 35% of damage dealt comes back as shield, up to 100). They stretched even bot duels by about 40% (1.3 to 1.75 s average)
+- Two abilities for everyone: **Dash** (F, 35 m/s, about 6 m from standing, 5 s cooldown, a kill refunds it; owner asked for at least 50% faster and 25% further than the first version, build 14.1) and **Siphon** (X, 3 s, 35% of damage dealt comes back as shield, up to 100). They stretched even bot duels by about 40% (1.3 to 1.75 s average)
 - Free-for-all vs 1 to 5 bots (Easy / Normal / Hard), on Courtyard, Blockhouse or The Crown, plus two 1v1 maps, Three Lanes and High Ground (or a random one each match); the original test yard is now only the target range
 - Menu with tabs along the top: Play (or Lobby), Friends, Controls, Video, Sound, Progress. Matches can be left; online, everyone returns to the lobby after a match and the host starts the next one
 - **Three playable characters:** human, robot, alien, picked on the Character tab (live previews) and shown to friends online. Bots wear a mix; target-range dummies are red robots

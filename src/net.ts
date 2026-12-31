@@ -5,7 +5,7 @@ import { buy, createPlayer, emptyInput, removePlayer, addPlayer, rebuild, stepPl
 import type { Skill, GearId, GunId } from './config';
 import type { MapId } from './world';
 
-const VERSION = 14;            // both sides must run the same build
+const VERSION = 15;            // both sides must run the same build
 const SEND_EVERY = 3;          // host sends 40 snapshots a second
 const DELAY = 10;              // guests see others this many ticks (83 ms) in the past, so movement stays smooth
 const PREFIX = 'shootaz-game-';
