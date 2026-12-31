@@ -105,3 +105,9 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 - Headless Chrome has no GPU, so frame rate has to come from the owner's machine.
 - Controllers were only tested with simulated ones, never real hardware. Controller buttons can't be remapped yet.
 - Bots don't use the grapple, impulse, swap, knife, wall or bounce pad.
+
+## Character models (31 Dec, waiting for the owner's pick)
+- Owner asked for human, robot and alien, each at low, medium and high compute. `design/bodies.js` makes all nine: human and alien are sculpted as distance fields (one closed surface per material, hidden faces dropped), the robot from machined parts. Each is one skinned mesh with the same 15 bones and shared `pose(t, run, crouch)`, so one draw call each and no animation files.
+- Triangles, human / robot / alien: high 120k / 84k / 103k, medium 30k / 19k / 26k, low 6.8k / 4.3k / 5.4k. High and medium use reflective materials, low uses flat lighting.
+- `node design/bake.mjs <folder>` saves the slow ones (0.3 MB medium, 1.2 MB high each, as text). `design/models-page.html` is the comparison page (needs bodies.js and the saved files beside it); it has a speed test for 8 players.
+- Next after the pick: put them in the game, slim the hit boxes in `trace()` to match, add slide, jump and fall poses, then first-person hands. Sensible default: medium in game, high in the lobby, low as a setting.
