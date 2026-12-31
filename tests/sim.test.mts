@@ -1,0 +1,97 @@
+// Run with: npm test. Checks every gun and piece of equipment in the pure game logic.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buy, createState, emptyInput, step, type Player, type State } from '../src/sim.ts';
+import { ECON, GEAR, GUNS, gunInfo, type GearId, type GunId } from '../src/config.ts';
+
+function arena(dist = 6) {
+  const w = createState(3), [me, foe, third, far] = w.players;
+  const put = (p: Player, x: number, z: number) => { p.x = p.px = x; p.z = p.pz = z; };
+  put(me, 0, 20); put(foe, 0, 20 - dist); put(third, 25, -35); put(far, -25, -36);
+  me.yaw = 0; me.pitch = 0;
+  const inp = w.players.map(emptyInput), log: any[] = [];
+  const run = (secs: number, each?: (i: number) => void) => {
+    for (let i = 0; i < Math.round(secs * 120); i++) { each?.(i); step(w, inp); log.push(...w.events); w.events.length = 0; }
+  };
+  const give = (id: GunId) => { me.owned.push(id); me.slots[1] = id; me.cur = 1; me.ammo[1] = gunInfo(id).mag; };
+  const has = (type: string, kind?: string) => log.some(e => e.type === type && (!kind || e.kind === kind));
+  return { w, me, foe, third, inp, run, give, put, has, log };
+}
+const hold = (s: Player, id: GearId) => { s.gear[0] = { id, n: (GEAR[id] as any).uses ?? 1 }; };
+
+for (const id of Object.keys(GUNS) as GunId[]) test(`${id} kills in a sensible time`, () => {
+  const g = gunInfo(id), a = arena(id === 'arc' ? 6 : 5);
+  a.give(id); a.me.ads = g.noAds ? 0 : 1; a.inp[0].ads = !g.noAds; a.me.pitch = -0.09; // chest
+  let t = 0;
+  a.run(8, i => {
+    if (!a.foe.deaths) t = i / 120;
+    a.me.yaw = -a.me.recoilYaw; a.me.pitch = -0.09 - a.me.recoilPitch;
+    a.foe.sinceHurt = 0;                                // no healing, to time the damage itself
+    a.inp[0].fire = !a.foe.deaths && (g.auto || i % 12 < 6);
+    if (id === 'sticky') { a.me.pitch = -0.2 - a.me.recoilPitch; a.inp[0].fire = i % 60 < 5 && i < 180; a.inp[0].ads = i % 240 > 200; }
+  });
+  console.log(`   ${id.padEnd(9)} ${t.toFixed(2)}s to kill with body shots`);
+  assert.equal(a.foe.deaths, 1); assert.ok(t < 3.2, `took ${t}`);
+});
+
+test('ricochet bounces, echo repeats, railgun goes through cover', () => {
+  let a = arena(); a.give('ricochet'); a.put(a.foe, 25, -35); a.inp[0].fire = true; a.run(0.1);
+  assert.equal(a.log.find(e => e.type === 'shot').segs.length, 2);
+  a = arena(); a.give('echo'); a.inp[0].fire = true; a.run(0.05); a.inp[0].fire = false; a.run(0.7);
+  assert.deepEqual(a.log.filter(e => e.type === 'shot').map(e => e.echo), [false, true]);
+  for (const [gun, dies] of [['rail', true], ['bolt', false]] as const) {
+    a = arena(); a.put(a.me, -5, 0); a.put(a.foe, -5, -8); a.foe.health = 10; a.foe.shield = 0; a.give(gun);
+    a.me.ads = 1; a.inp[0].ads = true; a.me.pitch = -0.11; // through the 1.2 m wall at chest height
+    a.run(1, i => { a.foe.sinceHurt = 0; a.inp[0].fire = i > 5; });
+    assert.equal(a.foe.deaths === 1, dies, gun);
+  }
+});
+test('kickback launches you when fired at the floor', () => {
+  const a = arena(); a.give('kickback'); a.me.pitch = -1.5; let top = 0;
+  a.inp[0].fire = true; a.run(1, () => { top = Math.max(top, a.me.y); });
+  assert.ok(top > 2, `reached ${top}`);
+});
+test('overheater locks, then recovers; disc comes back', () => {
+  let a = arena(); a.give('overheat'); a.put(a.foe, 25, -35); a.inp[0].fire = true; a.run(6);
+  assert.ok(a.has('overheat')); a.inp[0].fire = false; a.run(3); assert.equal(a.me.heat, 0);
+  a = arena(); a.give('disc'); a.put(a.foe, 25, -35); a.inp[0].fire = true; a.run(0.05); a.inp[0].fire = false;
+  assert.ok(a.me.discOut); a.run(3); assert.ok(!a.me.discOut && a.has('catch'));
+});
+
+test('equipment', () => {
+  const thrown = (id: GearId, dist = 6, pitch = -0.1, secs = 3) => {
+    const a = arena(dist); hold(a.me, id); a.me.pitch = pitch;
+    a.inp[0].gear1 = true; a.run(0.1); a.inp[0].gear1 = false; a.run(secs);
+    assert.equal(a.me.gear[0], null, `${id} is used up`); return a;
+  };
+  assert.ok(thrown('frag', 7).has('boom', 'frag'));
+  assert.equal(thrown('knife', 6, -0.05).foe.deaths, 1);
+  let a = thrown('molotov', 6, -0.3); assert.ok(a.has('boom', 'molotov') && a.log.some(e => e.type === 'hurt' && e.victim === 1));
+  a = thrown('smoke'); assert.ok(a.w.zones.some(z => z.kind === 'smoke'));
+  a = thrown('flash', 6, -0.1, 1.2); assert.ok(a.has('boom', 'flash') && a.me.blind > 0.5);
+  a = thrown('swap', 6, 0, 1); assert.ok(a.me.z < 15 && a.foe.z > 19);
+  a = arena(6); hold(a.me, 'impulse'); let moved = 0; a.me.pitch = -0.3; a.inp[0].gear1 = true; a.run(0.1); a.inp[0].gear1 = false;
+  a.run(1, () => { moved = Math.max(moved, a.foe.y); }); assert.ok(moved > 0.4); assert.equal(a.foe.health, 100);
+  a = arena(4); hold(a.me, 'hole'); a.inp[0].gear1 = true; a.run(0.1); a.inp[0].gear1 = false; const z = a.foe.z; a.run(3); assert.ok(Math.abs(a.foe.z - z) > 1);
+  const instant = (id: GearId, pitch = 0) => { const q = arena(12); hold(q.me, id); q.me.pitch = pitch; q.inp[0].gear1 = true; q.run(0.02); return q; };
+  a = instant('wall'); assert.equal(a.w.solids.length, createState(1).solids.length + 1); a.w.zones[0].hp = 0; a.run(0.02); assert.equal(a.w.solids.length, createState(1).solids.length);
+  a = instant('decoy'); assert.equal(a.w.decoys.length, 1); a.run(7); assert.equal(a.w.decoys.length, 0);
+  a = instant('pad'); a.inp[0].forward = 1; let top = 0; a.run(1.5, () => { top = Math.max(top, a.me.y); }); assert.ok(top > 3);
+  a = instant('grapple', 0.05); assert.ok(a.me.grapple); a.run(0.8); assert.ok(a.me.z < 12); assert.equal(a.me.gear[0]!.n, 1);
+});
+
+test('shop rules', () => {
+  const { w, me, foe } = arena(), id = 'overheat';
+  assert.match(buy(w, me, id), /LMG/); me.points = 940;
+  assert.equal(buy(w, me, 'lmg'), ''); assert.match(buy(w, me, id), /points/);
+  me.points = 750; assert.equal(buy(w, me, id), ''); assert.equal(me.points, 0); assert.deepEqual(me.slots, ['vx9', 'overheat']);
+  me.sinceHurt = 1; assert.equal(buy(w, me, 'lmg'), 'In combat'); me.sinceHurt = 9; assert.equal(buy(w, me, 'lmg'), '');
+  foe.points = 500; assert.equal(buy(w, foe, 'plate'), ''); assert.equal(foe.shield, 100); assert.match(buy(w, foe, 'plate'), /Already/);
+});
+test('guns and unused equipment survive death, points are paid', () => {
+  const a = arena(); a.give('lmg'); hold(a.me, 'frag'); a.me.health = 1; a.me.shield = 0;
+  a.foe.yaw = Math.PI; a.inp[1].fire = true; a.foe.pitch = -0.09; a.run(0.3); a.inp[1].fire = false;
+  assert.equal(a.me.deaths, 1); assert.equal(a.me.points, ECON.death); assert.ok(a.foe.points >= ECON.kill);
+  a.inp[0].shopping = true; a.run(4); assert.ok(a.me.dead > 0, 'waits while shopping'); a.inp[0].shopping = false; a.run(0.1);
+  assert.ok(a.me.dead <= 0); assert.deepEqual(a.me.slots, ['vx9', 'lmg']); assert.equal(a.me.ammo[1], 90); assert.equal(a.me.gear[0]!.id, 'frag');
+});

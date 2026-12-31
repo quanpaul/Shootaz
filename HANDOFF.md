@@ -1,6 +1,6 @@
 # Shootaz handoff
 
-Written 30 Dec 2026, after Prototype 5 (commit `cd55ff0`).
+Written 30 Dec 2026, updated the same day after Prototype 6.
 
 ## The goal
 A browser first-person shooter where movement, aim and gunplay are the main draw. Easy to pick up, fast but not overwhelming, and shared with friends and colleagues by link.
@@ -13,24 +13,33 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 - All work is on branch `prototype-1`. `main` only has the initial commit.
 - The owner plays by opening `docs/index.html` (sent to them as `Shootaz.html`). GitHub Pages was suggested but not confirmed set up.
 - Owner's frame rate: about 165 FPS average, 6.3 ms worst on build 1; still 165 on build 3.
-- **Build 5 has not had owner feedback yet.**
+- **Build 6 (shop, guns, equipment, controllers) has not had owner feedback yet.** Build 5 got a brief "I like it so far"; whether the low bloom is too strong is still open.
 
 ## What's in the game
-- Sprint, crouch, slide, slide-hop, air strafing, mantle
-- One rifle (VX-9): aim down sights (also while sprinting, slightly slower), fixed recoil pattern, headshots
-- Q / E lean, gun follows to that side; the leaned head is hittable
+- Sprint, crouch, slide, slide-hop, air strafing, mantle, Q / E lean
 - 100 health + 50 shield, both recover automatically
-- Free-for-all vs 3 to 5 bots (Easy / Normal / Hard), first to 20; separate target range
-- Kill feed, hit markers, synthesized sounds, rebindable keys, settings menu, FPS graph
+- Free-for-all vs 3 to 5 bots (Easy / Normal / Hard), first to 20; separate target range where all gear is free
+- Shop with 16 guns in four branches plus the free VX-9, and 13 pieces of equipment
+- Bots buy guns, switch by distance, and throw frag, flash, smoke, molotov and black hole; they also use decoys and plates
+- Xbox and PlayStation controllers: play, menus, shop, vibration, optional aim assist, button names on screen
+- Kill feed with weapon names, hit markers, synthesized sounds, rebindable keys, settings menu, FPS graph
 
 ## Current tuning (`src/config.ts`)
+All guns, equipment, prices and timings are tables in this one file.
+
 | | |
 |---|---|
 | Walk / sprint / sprint while aiming | 6.05 / 8.75 / 7.9 m/s |
-| Fire interval | 0.08 s (750 rpm), 30 rounds |
-| Body / head damage | 15 / 25 (10 / 6 shots, about 0.72 / 0.4 s) |
-| Bloom: ADS / standing hip | 0 / 0.7 degrees |
-| Health and shield recovery | after 4 s |
+| Points: kill / headshot bonus / dying / showpiece-carrier bonus | 100 / +25 / 10 / +50 |
+| Gun prices: opener / mid / showpiece | 200 / 350 / 750 |
+| Buying allowed | when dead, or after 3 s without shooting or being hit |
+| Carry | two guns, two pieces of equipment |
+
+Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener.
+- Rush: SMG, Pump Shotgun, Nail Gun, Kickback Shotgun
+- Precision: Marksman Rifle, Bolt Sniper, Burst Rifle, Railgun
+- Heavy: LMG, Sticky Launcher, Arc Gun, Overheater
+- Trickster: Hand Cannon, Ricochet Rifle, Echo Rifle, Boomerang Disc
 
 ## Decisions, and why
 - **Browser, not a client:** friends just click a link.
@@ -40,32 +49,38 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 - **Kill ding:** removed.
 - **Headshot sound:** Crack Crunch, locked in (a Crack and Crunch blend, aiming for the standard Call of Duty style).
 - **Bloom:** very low so strafe fights feel good. If the gun is too strong, adjust or add distance damage drop-off.
+- **Gear economy instead of classes:** owner's idea, Counter-Strike style. Guns are kept for the match, equipment is used up (owner agreed). Prices aim for: stomping gets a showpiece before halfway, doing well can get one, getting stomped almost never does.
+- **Showpieces are different, not strictly better,** and pay a bonus to whoever kills the carrier, to limit snowballing.
+- **Performance beats looks:** owner is happy to simplify models and graphics for speed.
 - **Sprint-aim slowdown:** keep for now, might go later.
 
 ## Open items
-1. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives (Thwack X, Cross, Thwack) are in the menu. Do not use ripped game audio.
-2. **Check 10-shot kills** in strafe fights: good, or dragging?
-3. **Gear economy (replaces classes):** the owner dropped the class idea for a Counter-Strike style system: kills earn points, points buy guns and equipment. Picking from a list of ideas now; only a handful will be built.
-4. **Multiplayer:** wanted, not built.
-5. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.
-6. Smarter bots later if needed.
+1. **Owner playtest of build 6.** Ask about prices, favourite and least favourite guns, and controller feel.
+2. **Balance to watch:** in bot-only matches the Overheater gets the most kills per owner and the Kickback Shotgun almost none (bots rarely get that close). Bots are not people, so confirm by playing.
+3. **Map:** next topic the owner wants to discuss.
+4. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives are in the menu. Do not use ripped game audio.
+5. **Multiplayer:** wanted, not built.
+6. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.
 
 ## Code map
-- `src/config.ts` tuning numbers
-- `src/sim.ts` game logic, fixed 120 Hz, no browser code
-- `src/bots.ts` bot AI and pathfinding; bots produce the same input as a player
-- `src/view.ts` Three.js rendering
-- `src/audio.ts` synthesized sounds
-- `src/hitsounds.ts` hitmarker and headshot recipes, rendered once at start
+- `src/config.ts` tuning numbers, gun and equipment tables, prices
+- `src/sim.ts` game logic, fixed 120 Hz, no browser code: movement, shooting, projectiles, equipment, shop rules
+- `src/bots.ts` bot AI, pathfinding, shopping; bots produce the same input as a player
+- `src/view.ts` Three.js rendering; all projectiles, tracers and effects are two instanced meshes
+- `src/models.ts` gun models, each merged into one mesh
+- `src/audio.ts` synthesized sounds, `src/hitsounds.ts` hitmarker and headshot recipes
+- `src/pad.ts` controllers, `src/shop.ts` buy screen
 - `src/main.ts` input, HUD, menu, game loop
 - `src/world.ts` map boxes, targets, spawns
+- `tests/sim.test.mts` checks every gun, item and shop rule
 - `index.html` is the source page; `docs/index.html` is the built game
 
-`npm install`, `npm run dev`, `npm run build`. Commit the rebuilt `docs/index.html` with source changes.
+`npm install`, `npm run dev`, `npm test`, `npm run build`. Commit the rebuilt `docs/index.html` with source changes.
 
 ## Known gaps
-- Multiplayer needs more than a server: view angles are changed outside the input struct (`look()` in `main.ts`, direct yaw/pitch writes in `bots.ts`), so move them into `Input`. It also needs an authoritative server, prediction and lag compensation. WebRTC data channels were the suggested transport.
+- Multiplayer needs more than a server: view angles are changed outside the input struct (`look()` and controller aim in `main.ts`, direct yaw/pitch writes in `bots.ts`), so move them into `Input`. It also needs an authoritative server, prediction and lag compensation. WebRTC data channels were the suggested transport.
 - Other players' lean is not drawn (bots don't lean today).
 - Bots stay on ground level, so raised platforms are safe spots.
-- No automated tests in the repo. Checks so far were throwaway scripts: simulated matches and headless Chrome, which has no GPU, so it can't measure frame rate.
-- Leftover unused `shield` values in `SKILL` in `config.ts`.
+- Headless Chrome has no GPU, so frame rate has to come from the owner's machine.
+- Controllers were only tested with simulated ones, never real hardware. Controller buttons can't be remapped yet.
+- Bots don't use the grapple, impulse, swap, knife, wall or bounce pad.

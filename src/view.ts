@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BOXES } from './world';
-import { eyePos, height, type State } from './sim';
-import { LEAN } from './config';
+import { eyePos, gunId, gunOf, height, type Boom, type Player, type Seg, type State, type Vec } from './sim';
+import { gunInfo, LEAN, type GunId } from './config';
+import { gunGeometry, hasDot, muzzleZ } from './models';
 
 function gridTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -78,33 +79,37 @@ export function createView(canvas: HTMLCanvasElement) {
     });
   };
 
-  const botColors = [0x3f7fe0, 0x8b4fd6, 0x2fa56a, 0xd9588f, 0x2bb3c4];
-  const dark2 = lambert(0x22252b), shieldFlash = new THREE.MeshBasicMaterial({ color: 0x7fe4ff }), hurtFlash = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const actors: { g: THREE.Group; body: THREE.Mesh; head: THREE.Mesh; mat: THREE.Material; flash: number }[] = [];
-  function syncPlayers(s: State, alpha: number, dt: number) {
-    for (let i = 1; i < Math.max(s.players.length, actors.length + 1); i++) {
-      let a = actors[i - 1];
-      const p = s.players[i];
-      if (!p) { if (a) a.g.visible = false; continue; }
-      if (!a) {
-        const mat = lambert(botColors[i - 1]);
-        const g = new THREE.Group(); g.rotation.order = 'YXZ';
-        const body = new THREE.Mesh(bodyGeo, mat), head = new THREE.Mesh(headGeo, headMat);
-        g.add(body, head, mesh(0.09, 0.11, 0.7, dark2, 0.27, 1.15, -0.4)); scene.add(g);
-        a = actors[i - 1] = { g, body, head, mat, flash: 0 };
-      }
-      const h = height(p), k = (h - 0.35) / 1.45;
-      a.body.scale.y = k; a.body.position.y = 0.725 * k; a.head.position.y = h - 0.165;
-      a.g.children[2].position.y = h - 0.65;
-      a.g.position.set(p.px + (p.x - p.px) * alpha, p.py + (p.y - p.py) * alpha, p.pz + (p.z - p.pz) * alpha);
-      a.g.rotation.set(p.dead > 0 ? Math.min(1.5, (2.5 - p.dead) * 6) : 0, p.yaw, 0);
-      a.g.visible = p.dead <= 0 || p.dead > 1.4;
-      a.flash -= dt;
-      if (a.flash <= 0) a.body.material = a.mat;
+  const teamColors = [0xe07a2f, 0x3f7fe0, 0x8b4fd6, 0x2fa56a, 0xd9588f, 0x2bb3c4].map(lambert);
+  const gunMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const shieldFlash = new THREE.MeshBasicMaterial({ color: 0x7fe4ff }), hurtFlash = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const actors: { g: THREE.Group; body: THREE.Mesh; head: THREE.Mesh; gun: THREE.Mesh; flash: number; id: number }[] = [];
+  function syncActor(i: number, p: Player, team: number, alpha: number, dt: number) {
+    let a = actors[i];
+    if (!a) {
+      const g = new THREE.Group(); g.rotation.order = 'YXZ';
+      const body = new THREE.Mesh(bodyGeo, teamColors[0]), head = new THREE.Mesh(headGeo, headMat), gun = new THREE.Mesh(gunGeometry('vx9'), gunMat);
+      gun.position.set(0.27, 1.15, -0.32); gun.scale.setScalar(1.15);
+      g.add(body, head, gun); scene.add(g);
+      a = actors[i] = { g, body, head, gun, flash: 0, id: p.id };
     }
+    a.id = p.id;
+    const h = height(p), k = (h - 0.35) / 1.45;
+    a.body.scale.y = k; a.body.position.y = 0.725 * k; a.head.position.y = h - 0.165;
+    a.gun.position.y = h - 0.65; a.gun.geometry = gunGeometry(gunId(p));
+    a.g.position.set(p.px + (p.x - p.px) * alpha, p.py + (p.y - p.py) * alpha, p.pz + (p.z - p.pz) * alpha);
+    a.g.rotation.set(p.dead > 0 ? Math.min(1.5, (2.5 - p.dead) * 6) : 0, p.yaw, 0);
+    a.g.visible = p.dead <= 0 || p.dead > 1.4;
+    a.flash -= dt;
+    if (a.flash <= 0) a.body.material = teamColors[team];
+  }
+  function syncPlayers(s: State, alpha: number, dt: number) {
+    let n = 0;
+    for (let i = 1; i < s.players.length; i++) syncActor(n++, s.players[i], i, alpha, dt);
+    for (const d of s.decoys) syncActor(n++, d, d.decoyOf, alpha, dt);
+    for (; n < actors.length; n++) actors[n].g.visible = false;
   }
   function flashActor(id: number, shielded: boolean) {
-    const a = actors[id - 1];
+    const a = actors.find(q => q.id === id);
     if (a) { a.body.material = shielded ? shieldFlash : hurtFlash; a.flash = 0.06; }
   }
 
@@ -113,15 +118,11 @@ export function createView(canvas: HTMLCanvasElement) {
   vmScene.add(...lights());
   const vmCam = new THREE.PerspectiveCamera(55, 1, 0.01, 10);
   const gun = new THREE.Group();
-  const dark = lambert(0x2b2f36), mid = lambert(0x4a515c), accent = lambert(0xe07a2f);
-  gun.add(
-    mesh(0.07, 0.09, 0.42, dark), mesh(0.04, 0.04, 0.26, mid, 0, 0.015, -0.33),
-    mesh(0.05, 0.16, 0.08, mid, 0, -0.11, -0.04), mesh(0.05, 0.12, 0.06, dark, 0, -0.09, 0.14),
-    mesh(0.06, 0.07, 0.16, dark, 0, -0.01, 0.28), mesh(0.074, 0.02, 0.2, accent, 0, -0.01, -0.08),
-    // open sight
-    mesh(0.008, 0.06, 0.02, dark, -0.03, 0.074, 0), mesh(0.008, 0.06, 0.02, dark, 0.03, 0.074, 0),
-    mesh(0.068, 0.008, 0.02, dark, 0, 0.108, 0),
-  );
+  const gunMesh = new THREE.Mesh(gunGeometry('vx9'), gunMat);
+  gun.add(gunMesh);
+  let shown: GunId = 'vx9';
+  const held = new THREE.Mesh(new THREE.IcosahedronGeometry(0.045, 1), lambert(0x3d4a3a)); // grenade in the left hand
+  held.position.set(-0.17, -0.14, -0.4); vmScene.add(held);
   const dot = new THREE.Mesh(new THREE.SphereGeometry(0.0022, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2a2a }));
   dot.position.set(0, 0.075, 0); gun.add(dot);
   const flash = new THREE.Mesh(new THREE.OctahedronGeometry(0.06), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.9 }));
@@ -129,40 +130,109 @@ export function createView(canvas: HTMLCanvasElement) {
   gun.scale.setScalar(0.72);
   vmScene.add(gun);
 
-  // Pooled effects: nothing is allocated while playing.
-  const tracers = Array.from({ length: 12 }, () => {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
-    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xfff0b0, transparent: true }));
-    line.frustumCulled = false; line.visible = false; scene.add(line);
-    return { line, life: 0 };
-  });
-  const sparkGeo = new THREE.BoxGeometry(0.07, 0.07, 0.07);
-  const sparkWorld = new THREE.MeshBasicMaterial({ color: 0xffe9a8 }), sparkFlesh = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const sparks = Array.from({ length: 24 }, () => {
-    const m = new THREE.Mesh(sparkGeo, sparkWorld); m.visible = false; scene.add(m);
-    return { m, life: 0 };
-  });
-  let ti = 0, si = 0, flashT = 0, kick = 0;
+  // Every projectile, spark, tracer and flame is an instance of one box or one ball: two draw calls in total.
+  const BOXES_MAX = 260, BALLS_MAX = 90;
+  const fxBox = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), BOXES_MAX);
+  const fxBall = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ flatShading: true }), BALLS_MAX);
+  const wallMat = lambert(0x3fa7c9), wallGeo = new THREE.BoxGeometry(1, 1, 1), walls: THREE.Mesh[] = [];
+  const tint = new THREE.Color(), m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), fwd = new THREE.Vector3(0, 0, 1), eul = new THREE.Euler();
+  for (const f of [fxBox, fxBall]) { f.frustumCulled = false; f.setColorAt(0, tint); f.count = 0; f.instanceMatrix.setUsage(THREE.DynamicDrawUsage); f.instanceColor!.setUsage(THREE.DynamicDrawUsage); scene.add(f); }
+  function put(f: THREE.InstancedMesh, x: number, y: number, z: number, sx: number, sy: number, sz: number, color: number) {
+    if (f.count >= (f === fxBox ? BOXES_MAX : BALLS_MAX)) return;
+    f.setMatrixAt(f.count, m4.compose(v1.set(x, y, z), q4, v2.set(sx, sy, sz)));
+    f.setColorAt(f.count++, tint.set(color));
+  }
+  const upright = () => q4.identity();
+  const spin = (x: number, y: number, z: number) => q4.setFromEuler(eul.set(x, y, z));
+
+  const tracers = Array.from({ length: 64 }, () => ({ a: [0, 0, 0], b: [0, 0, 0], life: 0, max: 1, width: 0, color: 0 }));
+  const sparks = Array.from({ length: 48 }, () => ({ x: 0, y: 0, z: 0, life: 0, color: 0 }));
+  const booms = Array.from({ length: 10 }, () => ({ x: 0, y: 0, z: 0, life: 0, max: 1, r: 0, color: 0 }));
+  let ti = 0, si = 0, bi = 0, flashT = 0, kick = 0, clock = 0;
   const muzzle = new THREE.Vector3();
+  const LOOK: Partial<Record<GunId, [number, number, number]>> = { // colour, width, seconds on screen
+    rail: [0x7fe0ff, 0.07, 0.35], arc: [0x8fe6ff, 0.035, 0.07], echo: [0x6fc8ff, 0.022, 0.07], ricochet: [0xd59bff, 0.02, 0.1], bolt: [0xfff0b0, 0.03, 0.14], overheat: [0xff9a4a, 0.024, 0.05],
+  };
 
   let side = 1;
-  function shot(end: [number, number, number], hit: string, ads: number, from?: [number, number, number]) {
-    if (from) muzzle.set(...from);
+  function shot(segs: Seg[], id: GunId, ads: number, mine: boolean, from: Vec | null) {
+    if (!mine) muzzle.set(...from!);
     else {
       camera.updateMatrixWorld();
       muzzle.set(0.14 * (1 - ads) * side, -0.11, -0.8).applyMatrix4(camera.matrixWorld);
     }
-    const t = tracers[ti++ % tracers.length];
-    const p = t.line.geometry.attributes.position as THREE.BufferAttribute;
-    p.setXYZ(0, muzzle.x, muzzle.y, muzzle.z); p.setXYZ(1, end[0], end[1], end[2]); p.needsUpdate = true;
-    t.line.visible = true; t.life = 0.05;
-    if (hit !== 'none') {
-      const sp = sparks[si++ % sparks.length];
-      sp.m.position.set(...end); sp.m.material = hit === 'world' ? sparkWorld : sparkFlesh;
-      sp.m.visible = true; sp.life = 0.12;
+    const [color, width, life] = LOOK[id] ?? [0xfff0b0, 0.016, 0.05];
+    for (const s of segs) {
+      const t = tracers[ti++ % tracers.length], a = s.from ?? [muzzle.x, muzzle.y, muzzle.z];
+      for (let i = 0; i < 3; i++) { t.a[i] = a[i]; t.b[i] = s.to[i]; }
+      t.life = t.max = life; t.width = mine && id !== 'rail' ? width * 0.55 : width; t.color = color;
+      if (s.hit === 'none') continue;
+      const p = sparks[si++ % sparks.length];
+      p.x = s.to[0]; p.y = s.to[1]; p.z = s.to[2]; p.life = 0.12; p.color = s.hit === 'world' ? 0xffe9a8 : 0xffffff;
     }
-    if (!from) { flashT = 0.035; kick = Math.min(1, kick + 0.6); flash.rotation.z = Math.random() * 6; }
+    if (mine) { flashT = 0.035; kick = Math.min(1, kick + 0.35 + gunInfo(id).kick * 0.3); flash.rotation.z = Math.random() * 6; }
+  }
+  const BOOM: Record<Boom, [number, number, number]> = { // colour, size, seconds
+    frag: [0xffa040, 3.4, 0.28], sticky: [0xff7a3a, 2.6, 0.25], flash: [0xffffff, 1.4, 0.12], smoke: [0xc8ccd2, 1, 0.2],
+    molotov: [0xff8a2a, 1.8, 0.2], hole: [0x5a2a8a, 1.5, 0.3], impulse: [0x7fe0ff, 3.4, 0.25], swap: [0xd59bff, 1, 0.3],
+  };
+  function boom(kind: Boom, at: Vec) {
+    const b = booms[bi++ % booms.length], [color, r, life] = BOOM[kind];
+    b.x = at[0]; b.y = at[1]; b.z = at[2]; b.r = r; b.life = b.max = life; b.color = color;
+  }
+
+  function line(a: number[], b: number[], width: number, color: number) {
+    v2.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const l = v2.length(); if (l < 0.01) return;
+    q4.setFromUnitVectors(fwd, v2.divideScalar(l));
+    put(fxBox, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, width, width, l, color);
+  }
+  const COLORS = { nail: 0xd9dee6, sticky: 0xd8453c, disc: 0x7fe0ff, frag: 0x3d4a3a, flash: 0xe8e8e8, smoke: 0x9aa3ad, molotov: 0xff8a2a, hole: 0x7a3fc0, impulse: 0x4fd0ff, swap: 0xc070ff, knife: 0xe6ebf2 };
+  function effects(w: State, alpha: number, dt: number) {
+    clock += dt; fxBox.count = fxBall.count = 0;
+    for (const t of tracers) if (t.life > 0) { line(t.a, t.b, t.width * t.life / t.max, t.color); t.life -= dt; }
+    upright();
+    for (const p of sparks) if (p.life > 0) { const k = 0.11 * p.life / 0.12 + 0.01; put(fxBox, p.x, p.y, p.z, k, k, k, p.color); p.life -= dt; }
+    for (const b of booms) if (b.life > 0) { const k = 1 - b.life / b.max, r = b.r * Math.sin(Math.PI * (0.25 + k * 0.75)); spin(b.x, b.life * 3, 0); put(fxBall, b.x, b.y, b.z, r, r, r, b.color); b.life -= dt; }
+    for (const p of w.projs) {
+      const x = p.px + (p.x - p.px) * alpha, y = p.py + (p.y - p.py) * alpha, z = p.pz + (p.z - p.pz) * alpha, c = COLORS[p.kind];
+      if (p.kind === 'nail') line([x, y, z], [x - p.vx * 0.006, y - p.vy * 0.006, z - p.vz * 0.006], 0.035, c);
+      else if (p.kind === 'disc') { spin(0, clock * 30, 0.15); put(fxBox, x, y, z, 0.42, 0.05, 0.42, c); }
+      else if (p.kind === 'knife') { spin(p.stuck ? 0.6 : clock * 25, 0, 0); put(fxBox, x, y, z, 0.04, 0.06, 0.3, c); }
+      else if (p.kind === 'sticky') { upright(); const on = p.stuck && clock * 4 % 1 < 0.5; put(fxBox, x, y, z, 0.2, 0.2, 0.2, on ? 0xffe14a : c); }
+      else { spin(clock * 6, clock * 4, 0); put(fxBox, x, y, z, 0.15, 0.19, 0.15, c); }
+    }
+    let nWalls = 0;
+    for (const z of w.zones) {
+      if (z.kind === 'smoke') {
+        // solid puffs instead of see-through layers: looks clean and costs almost nothing
+        const age = w ? Math.min(1, (11 - z.t) * 3) * Math.min(1, z.t * 1.2) : 1;
+        for (let i = 0; i < 13; i++) {
+          const a = i * 2.4, k = i ? 0.58 : 0, up = (i % 3 - 0.8) * 0.36;
+          spin(i, clock * 0.15 + i, 0);
+          const r = z.r * (i ? 0.52 : 0.72) * age;
+          put(fxBall, z.x + Math.cos(a) * k * z.r, Math.max(0.3, z.y + up * z.r), z.z + Math.sin(a) * k * z.r, r, r, r, i % 2 ? 0xd4d8de : 0xc2c8d0);
+        }
+      } else if (z.kind === 'fire') for (let i = 0; i < 16; i++) {
+        const a = i * 2.4, k = Math.sqrt((i + 0.5) / 16) * z.r, h = (0.35 + 0.35 * Math.abs(Math.sin(clock * 9 + i * 1.7))) * Math.min(1, z.t * 2);
+        spin(0, a, 0); put(fxBox, z.x + Math.cos(a) * k, z.y + h / 2, z.z + Math.sin(a) * k, 0.3, h, 0.3, i % 3 ? 0xff8a2a : 0xffd23e);
+      } else if (z.kind === 'hole') {
+        upright(); const r = 0.7 + Math.sin(clock * 30) * 0.06; put(fxBall, z.x, z.y, z.z, r, r, r, 0x160822);
+        for (let i = 0; i < 10; i++) { const a = i * 0.63 + clock * 7, d = 1 + (i * 0.37 + 9 - clock * 2.5 % 1) % 1 * 4; put(fxBox, z.x + Math.cos(a) * d, z.y + Math.sin(i * 2) * 0.5, z.z + Math.sin(a) * d, 0.1, 0.1, 0.1, 0xb080ff); }
+      } else if (z.kind === 'pad') {
+        upright(); put(fxBox, z.x, z.y + 0.05, z.z, 1.4, 0.1, 1.4, 0x2b2f36); const p = 0.5 + 0.4 * (clock * 1.5 % 1); put(fxBox, z.x, z.y + 0.08, z.z, p * 1.4, 0.1, p * 1.4, 0x5ee08a);
+      } else if (z.box) {
+        const m = walls[nWalls] ??= (() => { const o = new THREE.Mesh(wallGeo, wallMat); scene.add(o); return o; })();
+        nWalls++; m.visible = true;
+        m.position.set(z.x, (z.box.min[1] + z.box.max[1]) / 2, z.z); m.scale.set(z.box.max[0] - z.box.min[0], z.box.max[1] - z.box.min[1], z.box.max[2] - z.box.min[2]);
+      }
+    }
+    for (; nWalls < walls.length; nWalls++) walls[nWalls].visible = false;
+    for (const p of w.players) if (p.grapple) line([p.x, p.y + 1.1, p.z], p.grapple, 0.03, 0x2b2f36);
+    for (const f of [fxBox, fxBall]) {
+      f.visible = f.count > 0;
+      for (const at of [f.instanceMatrix, f.instanceColor!]) { at.clearUpdateRanges(); at.addUpdateRange(0, f.count * at.itemSize); at.needsUpdate = true; }
+    }
   }
 
   let bobT = 0, swayX = 0, swayY = 0, landDip = 0, roll = 0, fovKick = 0, eye = 1.65;
@@ -189,7 +259,8 @@ export function createView(canvas: HTMLCanvasElement) {
     const e = eyePos(s);
     camera.position.set(s.px + (s.x - s.px) * alpha + e[0] - s.x, s.py + (s.y - s.py) * alpha + eye - landDip, s.pz + (s.z - s.pz) * alpha + e[2] - s.z);
     camera.rotation.set(s.pitch + s.recoilPitch, s.yaw + s.recoilYaw, roll - s.lean * LEAN.roll + (s.dead > 0 ? 0.35 : 0));
-    const zoom = 1 - 0.25 * s.ads;
+    const g = gunOf(s), id = gunId(s);
+    const zoom = 1 - g.zoom * s.ads;
     const h = (hfov + fovKick * (1 - s.ads)) * Math.PI / 180;
     // FOV is defined horizontally at 16:9, so wider screens see a bit more to the sides.
     const vfov = 2 * Math.atan(Math.tan(h / 2) * 9 / 16) * 180 / Math.PI * zoom;
@@ -199,24 +270,25 @@ export function createView(canvas: HTMLCanvasElement) {
     swayY += (mouseDY * 0.00012 - swayY) * ease(14);
     kick *= Math.exp(-18 * dt);
     const a = s.ads * s.ads * (3 - 2 * s.ads);
-    const reload = s.reloading > 0 ? Math.sin(Math.min(1, Math.min(s.reloading, 1.6 - s.reloading) / 0.25) * Math.PI / 2) : 0;
+    const reload = s.reloading > 0 ? Math.sin(Math.min(1, Math.min(s.reloading, g.reload - s.reloading) / 0.25) * Math.PI / 2) : 0;
     const sprint = s.sprinting ? 1 - s.ads : 0;
-    const lower = Math.max(sprint, s.mantle > 0 ? 1.5 : 0);
+    const lower = Math.max(sprint, s.mantle > 0 || s.cook >= 0 ? 1.5 : 0, s.swapT > 0 ? 2.4 : 0);
+    if (shown !== id) { shown = id; gunMesh.geometry = gunGeometry(id); flash.position.z = muzzleZ(id); dot.visible = hasDot(id); }
+    held.visible = s.cook >= 0 && s.dead <= 0;
     gun.userData.lower = (gun.userData.lower ?? 0) + (lower - (gun.userData.lower ?? 0)) * ease(16);
     const l = gun.userData.lower as number;
     gun.position.set(
       0.16 * (1 - a) * side + Math.cos(bobT) * 0.012 * bobAmt + swayX * (1 - a * 0.8) - l * 0.05 * side,
-      -0.15 * (1 - a) - 0.054 * a + Math.abs(Math.sin(bobT)) * 0.012 * bobAmt + swayY * (1 - a * 0.8) - reload * 0.13 - l * 0.05 - landDip * 0.15,
+      -0.15 * (1 - a) - 0.054 * a + Math.abs(Math.sin(bobT)) * 0.012 * bobAmt + swayY * (1 - a * 0.8) - reload * 0.13 - l * 0.05 - landDip * 0.15 + (s.charge ? Math.random() * 0.004 : 0),
       -0.44 - 0.04 * a + kick * 0.05,
     );
     gun.rotation.set(kick * 0.06 * (1 - a * 0.7) - reload * 0.5 - l * 0.25, l * 0.7 * side + swayX * 0.5, reload * 0.6 + (s.sliding ? 0.2 * (1 - a) : 0));
     flashT -= dt; flash.visible = flashT > 0; flash.scale.setScalar(1 - a * 0.5);
 
-    for (const t of tracers) if (t.line.visible) { t.life -= dt; t.line.visible = t.life > 0; }
-    for (const p of sparks) if (p.m.visible) { p.life -= dt; p.m.scale.setScalar(Math.max(0.1, p.life / 0.12) * 1.6); p.m.visible = p.life > 0; }
+    effects(w, alpha, dt);
     syncTargets(w, alpha);
     syncPlayers(w, alpha, dt);
-    gun.visible = s.dead <= 0;
+    gun.visible = s.dead <= 0 && !(g.scope && s.ads > 0.85);
 
     renderer.info.autoReset = false; renderer.info.reset();
     renderer.clear();
@@ -225,5 +297,5 @@ export function createView(canvas: HTMLCanvasElement) {
     renderer.render(vmScene, vmCam);
   }
 
-  return { frame, shot, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
+  return { frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
 }

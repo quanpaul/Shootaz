@@ -1,7 +1,7 @@
 // Bots only produce the same Input a human would, so they obey the same movement and gun rules.
-import { MOVE, SKILL } from './config';
+import { BRANCHES, gunInfo, MOVE, NADE, SKILL, type GearId, type GunId } from './config';
 import { BOXES, SPAWNS } from './world';
-import { emptyInput, eyeHeight, eyePos, height, rand, rayBox, type Input, type Player, type State } from './sim';
+import { buy, canBuy, clear, emptyInput, eyeHeight, eyePos, gunOf, height, needs, priceOf, rand, type Input, type Player, type State } from './sim';
 
 // ---- navigation grid (1 m cells, ground level) ----
 const X0 = -29, Z0 = -39, W = 58, D = 68;
@@ -43,67 +43,108 @@ function findPath(fx: number, fz: number, tx: number, tz: number): number[] {
 
 // ---- perception ----
 // Returns the point on b that a can see (chest preferred, else head), or null.
-function canSee(a: Player, b: Player): number[] | null {
+export function canSee(w: State, a: Player, b: Player): number[] | null {
   const o = eyePos(a), head = eyePos(b);
-  for (const p of [[b.x, b.y + height(b) * 0.6, b.z], [head[0], head[1], head[2]]]) {
-    const d = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
-    if (!BOXES.some(box => rayBox(o, d, box.min, box.max) < 1)) return p;
-  }
-  return null;
+  const chest = [b.x, b.y + height(b) * 0.6, b.z];
+  return clear(o, chest, w.zones) ? chest : clear(o, head, w.zones) ? head : null;
 }
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export function createBot(id: number) {
   return {
-    id, input: emptyInput(), target: -1, seen: 0, lost: 9, lastX: 0, lastZ: 0, think: id * 0.02,
+    id, input: emptyInput(), target: null as Player | null, seen: 0, lost: 9, lastX: 0, lastZ: 0, think: id * 0.02,
     path: [] as number[], repath: 0, goalX: 0, goalZ: 0, hasGoal: false,
     strafe: 1, strafeT: 0, errYaw: 0, errPitch: 0, errT: 0, burst: 0, rest: 0, head: false, stuck: 0,
+    branch: -1, saver: false, shopT: 1 + id * 0.3, gearT: 6, cookFor: 0, slot: 0,
   };
 }
 export type Bot = ReturnType<typeof createBot>;
 
+// ---- shopping ----
+const BOT_GEAR: GearId[] = ['frag', 'frag', 'flash', 'smoke', 'molotov', 'hole', 'decoy', 'plate'];
+function shop(w: State, bot: Bot, me: Player) {
+  if (w.range || !canBuy(w, me)) return;
+  if (bot.branch < 0) { bot.branch = Math.floor(rand(w) * BRANCHES.length); bot.saver = rand(w) < 0.55; }
+  const [opener, midA, midB, top] = BRANCHES[bot.branch].guns;
+  const has = (g: GunId) => me.owned.includes(g);
+  const want = !has(opener) ? opener : bot.saver || has(midA) || has(midB) ? (has(top) ? null : top) : rand(w) < 0.5 ? midA : midB;
+  if (want && me.points >= priceOf(w, want)) { buy(w, me, want); return; }
+  // spare points go on equipment; savers only dip in once they have their showpiece
+  if (want && (bot.saver || rand(w) < 0.6)) return;
+  const id = BOT_GEAR[Math.floor(rand(w) * BOT_GEAR.length)];
+  if (!needs(w, me, id) && me.points >= priceOf(w, id) + (want ? 60 : 0)) buy(w, me, id);
+}
+/** Which carried gun suits this distance better. */
+function pickGun(me: Player, dist: number) {
+  const miss = (id: GunId | null) => { if (!id) return 99; const [a, b] = gunInfo(id).ideal; return (dist < a ? a - dist : dist > b ? dist - b : 0) - gunInfo(id).tier * 0.7; };
+  return miss(me.slots[1]) < miss(me.slots[0]) ? 1 : 0;
+}
+
+// throw angle that lands a grenade about this far away
+const lob = (dist: number) => Math.asin(Math.min(1, NADE.gravity * dist * 0.85 / (NADE.throwSpeed * NADE.throwSpeed))) / 2 - 0.06;
+
 export function updateBot(w: State, bot: Bot, dt: number): Input {
   const me = w.players[bot.id], inp = bot.input, k = SKILL[w.skill];
-  inp.forward = inp.right = 0;
-  inp.sprint = inp.crouch = inp.crouchPressed = inp.jumpPressed = inp.fire = inp.ads = inp.reloadPressed = false;
-  if (me.dead > 0) { bot.target = -1; bot.hasGoal = false; bot.path.length = 0; return inp; }
+  inp.forward = inp.right = inp.swap = 0;
+  inp.sprint = inp.crouch = inp.crouchPressed = inp.jumpPressed = inp.fire = inp.ads = inp.reloadPressed = inp.gear1 = inp.gear2 = false;
+  if ((bot.shopT -= dt) <= 0) { bot.shopT = 0.8 + rand(w); shop(w, bot, me); }
+  if (me.dead > 0) { bot.target = null; bot.hasGoal = false; bot.path.length = 0; bot.cookFor = 0; return inp; }
+  const blind = me.blind > 0.3;
 
   // look for someone a few times a second
   if ((bot.think -= dt) <= 0) {
     bot.think = 0.1;
-    let best = -1, bestScore = 1e9;
-    for (const p of w.players) {
-      if (p === me || p.dead > 0) continue;
+    let best: Player | null = null, bestScore = 1e9;
+    const consider = (p: Player) => {
+      if (p === me || p.dead > 0 || p.decoyOf === me.id || blind) return;
       const dist = Math.hypot(p.x - me.x, p.z - me.z);
       const off = Math.abs(wrap(Math.atan2(-(p.x - me.x), -(p.z - me.z)) - me.yaw));
-      const alerted = p.id === bot.target || (me.sinceHurt < 1.5 && me.lastAttacker === p.id);
-      if (!alerted && ((off > 1.1 && dist > 5) || dist > 55)) continue; // behind them or too far
-      if (!canSee(me, p)) continue;
+      const alerted = p === bot.target || (me.sinceHurt < 1.5 && me.lastAttacker === p.id);
+      if (!alerted && ((off > 1.1 && dist > 5) || dist > 55)) return; // behind them or too far
+      if (!canSee(w, me, p)) return;
       const score = dist - (alerted ? 12 : 0);
-      if (score < bestScore) { best = p.id; bestScore = score; }
-    }
-    if (best >= 0) {
+      if (score < bestScore) { best = p; bestScore = score; }
+    };
+    for (const p of w.players) consider(p);
+    for (const p of w.decoys) consider(p);
+    if (best) {
       if (best !== bot.target) { bot.seen = 0; bot.head = rand(w) < k.head; bot.errT = 0; }
       bot.target = best; bot.lost = 0;
-    } else if (bot.target >= 0) bot.lost += 0.1;
+    } else if (bot.target) bot.lost += 0.1;
     // shot by someone they can't see: go and look
-    if (best < 0 && me.sinceHurt < 0.2 && me.lastAttacker >= 0) {
+    if (!best && me.sinceHurt < 0.2 && me.lastAttacker >= 0) {
       const a = w.players[me.lastAttacker];
       bot.lastX = a.x; bot.lastZ = a.z; bot.goalX = a.x; bot.goalZ = a.z; bot.hasGoal = true; bot.repath = 0;
     }
   }
 
-  const t = bot.target >= 0 ? w.players[bot.target] : null;
-  if (t && (t.dead > 0 || bot.lost > 4)) { bot.target = -1; return inp; }
+  const t = bot.target, gun = gunOf(me);
+  if (t && (t.dead > 0 || bot.lost > 4 || (t.decoyOf >= 0 && t.life <= 0))) { bot.target = null; return inp; }
   const visible = !!t && bot.lost === 0;
+
+  // equipment: throw when a fight is at grenade range or someone just ducked out of sight
+  bot.gearT -= dt;
+  const range = t ? Math.hypot(bot.lastX - me.x, bot.lastZ - me.z) : 0;
+  if (bot.cookFor <= 0 && bot.gearT <= 0 && t && range > 6 && range < 17 && bot.lost < 1.5 && !blind) {
+    bot.slot = me.gear[0] ? 0 : 1;
+    bot.gearT = 2.5 + rand(w) * 4;
+    const g = me.gear[bot.slot];
+    if (g) bot.cookFor = g.id === 'frag' ? 0.5 + rand(w) * 0.6 : 0.3;
+  }
+  const throwing = bot.cookFor > 0;
+  if (throwing) { bot.cookFor -= dt; if (bot.cookFor > 0) { inp.gear1 = bot.slot === 0; inp.gear2 = bot.slot === 1; } }
 
   let wantYaw = me.yaw, wantPitch = 0;
   if (t && visible) {
     bot.lastX = t.x; bot.lastZ = t.z; bot.seen += dt;
-    const seenAt = canSee(me, t) ?? [t.x, t.y + height(t) * 0.6, t.z];
+    const seenAt = canSee(w, me, t) ?? [t.x, t.y + height(t) * 0.6, t.z];
     const headAt = eyePos(t), headOnly = seenAt[1] > t.y + height(t) * 0.7;
     const aim = bot.head || headOnly ? headAt : seenAt;
-    const dx = aim[0] - me.x, dz = aim[2] - me.z, dist = Math.hypot(dx, dz);
+    let dx = aim[0] - me.x, dz = aim[2] - me.z;
+    const dist = Math.hypot(dx, dz);
+    if (gun.speed) { const lead = dist / gun.speed * Math.min(1, k.recoil + 0.1); dx += t.vx * lead; dz += t.vz * lead; }
+    const slot = pickGun(me, dist);
+    if (slot !== me.cur && me.swapT <= 0 && me.charge === 0 && bot.rest <= 0) { inp.swap = slot + 1; bot.rest = 0.5; }
     if ((bot.errT -= dt) <= 0) {
       // aim error: wanders, and tightens the longer they have had sight of you
       const tight = Math.max(0.45, 1.3 - bot.seen * 0.5);
@@ -113,26 +154,31 @@ export function updateBot(w: State, bot: Bot, dt: number): Input {
     }
     wantYaw = Math.atan2(-dx, -dz) + bot.errYaw - me.recoilYaw * k.recoil;
     wantPitch = Math.atan2(aim[1] - (me.y + eyeHeight(me)), dist) + bot.errPitch - me.recoilPitch * k.recoil;
+    if (gun.special === 'sticky') wantPitch += Math.asin(Math.min(0.9, NADE.gravity * dist / (gun.speed! * gun.speed!))) / 2 - 0.4 / dist;
+    if (throwing) wantPitch = lob(dist);
 
     if ((bot.strafeT -= dt) <= 0) { bot.strafeT = 0.35 + rand(w) * 0.8; bot.strafe = rand(w) < 0.5 ? -1 : 1; if (rand(w) < k.jump * 0.4) inp.jumpPressed = true; }
     inp.right = rand(w) < 1 && k.strafe > 0 ? bot.strafe : 0;
     if (bot.strafeT > k.strafe * 1.2) inp.right = 0; // weaker bots stand still more
-    inp.forward = dist > 18 ? 1 : dist < 6 ? -1 : 0;
-    inp.ads = dist > 11;
+    inp.forward = dist > Math.min(22, gun.ideal[1] * 0.8) ? 1 : dist < gun.ideal[0] ? -1 : 0;
+    inp.ads = !gun.noAds && dist > 11;
+    // set off planted charges when someone is standing by one
+    if (gun.special === 'sticky') inp.ads = w.projs.some(p => p.kind === 'sticky' && p.owner === me.id && p.stuck && Math.hypot(p.x - t.x, p.z - t.z) < 3);
 
-    const onTarget = Math.abs(wrap(wantYaw - me.yaw)) < Math.max(0.05, 0.6 / dist) + bot.errYaw * 0.2;
+    const onTarget = Math.abs(wrap(wantYaw - me.yaw)) < Math.max(0.05, (gun.pellets ? 0.9 : 0.6) / dist) + bot.errYaw * 0.2;
     if (bot.rest > 0) bot.rest -= dt;
-    else if (bot.seen > k.reaction && onTarget) {
-      inp.fire = true;
-      if ((bot.burst += dt) > k.burst) { bot.burst = 0; bot.rest = 0.12 + rand(w) * 0.2; }
+    else if (bot.seen > k.reaction && onTarget && !throwing && dist < (gun.range ?? 99) + 1) {
+      inp.fire = gun.auto ? true : !me.trigger; // single-shot guns need a fresh click
+      if ((bot.burst += dt) > k.burst * (gun.charge ? 3 : 1)) { bot.burst = 0; bot.rest = 0.12 + rand(w) * 0.2; }
     }
   } else {
-    if (me.ammo < 15) inp.reloadPressed = true;
+    if (gun.mag && me.ammo[me.cur] < gun.mag * 0.5) inp.reloadPressed = true;
+    if (gun.special === 'sticky' && t) inp.ads = w.projs.some(p => p.kind === 'sticky' && p.owner === me.id && p.stuck && Math.hypot(p.x - t.x, p.z - t.z) < 3);
     if (t) { bot.goalX = bot.lastX; bot.goalZ = bot.lastZ; bot.hasGoal = true; }
     if (!bot.hasGoal || Math.hypot(bot.goalX - me.x, bot.goalZ - me.z) < 2) {
       const sp = SPAWNS[Math.floor(rand(w) * SPAWNS.length)];
       bot.goalX = sp[0]; bot.goalZ = sp[1]; bot.hasGoal = true; bot.repath = 0;
-      if (t && bot.lost > 0.5) bot.target = -1;
+      if (t && bot.lost > 0.5) bot.target = null;
     }
     if ((bot.repath -= dt) <= 0) { bot.repath = 0.6; bot.path = findPath(me.x, me.z, bot.goalX, bot.goalZ); }
     // drop waypoints we can already walk straight past
@@ -149,6 +195,8 @@ export function updateBot(w: State, bot: Bot, dt: number): Input {
     if (bot.stuck > 0.6) { inp.jumpPressed = true; bot.hasGoal = false; bot.stuck = 0; }
   }
 
+  if (throwing && t && !visible) { wantYaw = Math.atan2(-(bot.lastX - me.x), -(bot.lastZ - me.z)); wantPitch = lob(range); inp.sprint = false; }
+  if (blind) { wantYaw += Math.sin(w.seed) * 0.8; inp.fire = false; }
   const turn = k.turn * dt;
   me.yaw += Math.max(-turn, Math.min(turn, wrap(wantYaw - me.yaw)));
   me.pitch += Math.max(-turn, Math.min(turn, wantPitch - me.pitch));

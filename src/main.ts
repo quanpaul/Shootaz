@@ -1,9 +1,11 @@
-import { GUN, MATCH, TICK, VITALS, type Skill } from './config';
-import { createState, step, look, eyeHeight, emptyInput, type State, type Ev } from './sim';
+import { BRANCHES, gearInfo, gunInfo, MATCH, TICK, VITALS, type GearId, type GunId, type Skill } from './config';
+import { buy, canBuy, clear, createState, emptyInput, eyeHeight, eyePos, gunId, gunOf, height, look, needs, priceOf, step, type Ev, type State } from './sim';
 import { createBot, updateBot, type Bot } from './bots';
 import { createView } from './view';
 import { initAudio, setVolume, sfx } from './audio';
 import { HITS } from './hitsounds';
+import { moveFocus, pad, pollPad } from './pad';
+import { createShop } from './shop';
 
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const canvas = $<HTMLCanvasElement>('game');
@@ -11,7 +13,7 @@ let world: State;
 let bots: Bot[] = [];
 const view = createView(canvas);
 
-const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, scale: 1, vol: 0.6 };
+const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, scale: 1, vol: 0.6, padSens: 1, assist: 1, rumble: 1, invert: 0 };
 Object.assign(settings, { hitFx: 0, soundSet: 0 });
 const choices: Record<string, string> = { mode: 'match', skill: 'normal', bots: '4' };
 try { Object.assign(choices, JSON.parse(localStorage.getItem('shootaz-match') ?? '{}')); } catch { /* storage unavailable */ }
@@ -48,15 +50,20 @@ for (const key of Object.keys(choices)) {
   el.value = choices[key];
   el.onchange = () => { choices[key] = el.value; save(); newGame(); $('play').textContent = 'CLICK TO PLAY'; };
 }
+for (const key of ['assist', 'rumble', 'invert']) {
+  const el = $<HTMLSelectElement>(key);
+  el.value = String(settings[key]);
+  el.onchange = () => { settings[key] = +el.value; save(); };
+}
 const hitFx = $<HTMLSelectElement>('hitFx');
 hitFx.append(...HITS.map((h, i) => new Option(h.name, String(i))));
 hitFx.value = String(settings.hitFx);
 hitFx.onchange = () => { settings.hitFx = +hitFx.value; save(); initAudio(settings.vol); sfx.hit(settings.hitFx); }; // preview
 
 // ---- key bindings ----
-const ACTIONS = { forward: 'Forward', back: 'Back', left: 'Left', right: 'Right', jump: 'Jump / mantle', sprint: 'Sprint', crouch: 'Crouch / slide', reload: 'Reload', leanLeft: 'Lean left (hold)', leanRight: 'Lean right (hold)' };
+const ACTIONS = { forward: 'Forward', back: 'Back', left: 'Left', right: 'Right', jump: 'Jump / mantle', sprint: 'Sprint', crouch: 'Crouch / slide', reload: 'Reload', leanLeft: 'Lean left (hold)', leanRight: 'Lean right (hold)', shop: 'Shop', gear1: 'Equipment 1', gear2: 'Equipment 2', swap: 'Switch gun', gun1: 'Gun 1', gun2: 'Gun 2' };
 type Action = keyof typeof ACTIONS;
-const DEFAULTS: Record<Action, string[]> = { forward: ['KeyW'], back: ['KeyS'], left: ['KeyA'], right: ['KeyD'], jump: ['Space'], sprint: ['ShiftLeft', 'ShiftRight'], crouch: ['KeyC', 'ControlLeft'], reload: ['KeyR'], leanLeft: ['KeyQ'], leanRight: ['KeyE'] };
+const DEFAULTS: Record<Action, string[]> = { forward: ['KeyW'], back: ['KeyS'], left: ['KeyA'], right: ['KeyD'], jump: ['Space'], sprint: ['ShiftLeft', 'ShiftRight'], crouch: ['KeyC', 'ControlLeft'], reload: ['KeyR'], leanLeft: ['KeyQ'], leanRight: ['KeyE'], shop: ['KeyB'], gear1: ['KeyG'], gear2: ['KeyF'], swap: ['KeyX'], gun1: ['Digit1'], gun2: ['Digit2'] };
 const binds = structuredClone(DEFAULTS);
 try {
   const saved = JSON.parse(localStorage.getItem('shootaz-binds') ?? '{}');
@@ -84,28 +91,69 @@ newGame();
 view.resize(settings.scale);
 addEventListener('resize', () => view.resize(settings.scale));
 
-let playing = false;
+let playing = false, shopOpen = false;
+const locked = () => document.pointerLockElement === canvas;
 const keys = new Set<string>();
 const mouse = [false, false, false];
 const queued = new Set<Action>(); // presses that must survive until the next sim tick
-let fireQ = false;
+let fireQ = false, swapQ = 0;
 let dx = 0, dy = 0, frameDX = 0, frameDY = 0;
 
-$('play').onclick = async () => {
+async function lockMouse() {
+  try { await (canvas as any).requestPointerLock({ unadjustedMovement: true }); }
+  catch { try { await canvas.requestPointerLock(); } catch { setPlaying(false); } }
+}
+function setPlaying(v: boolean) {
+  playing = v;
+  $('menu').style.display = v ? 'none' : 'flex';
+  $('play').textContent = 'RESUME';
+  if (v) (document.activeElement as HTMLElement)?.blur();
+  else { showShop(false); keys.clear(); mouse.fill(false); }
+}
+function showShop(v: boolean) {
+  shopOpen = v; shop.message = '';
+  $('shop').style.display = v ? 'flex' : 'none';
+  mouse.fill(false); fireQ = false;
+}
+function toggleShop() {
+  if (!shopOpen) {
+    showShop(true);
+    if (locked()) document.exitPointerLock();
+    if (pad.active) $('guns').querySelector<HTMLElement>('.card')!.focus();
+  } else {
+    showShop(false);
+    (document.activeElement as HTMLElement)?.blur();
+    if (!pad.active) lockMouse();
+  }
+}
+const shop = createShop($('shop'), (id: GunId | GearId) => {
+  const why = buy(world, world.players[0], id);
+  shop.message = why; why ? sfx.deny() : sfx.buy();
+  if (why) setTimeout(() => { if (shop.message === why) shop.message = ''; }, 1600);
+});
+$('closeShop').onclick = toggleShop;
+
+$('play').onclick = () => {
   initAudio(settings.vol);
   rebinding = null; drawBinds();
-  try { await (canvas as any).requestPointerLock({ unadjustedMovement: true }); }
-  catch { canvas.requestPointerLock(); }
+  // a controller doesn't need the mouse captured
+  if (pad.active) setPlaying(true); else lockMouse();
 };
 document.addEventListener('pointerlockchange', () => {
-  playing = document.pointerLockElement === canvas;
-  $('menu').style.display = playing ? 'none' : 'flex';
-  $('play').textContent = 'RESUME';
-  if (!playing) { keys.clear(); mouse.fill(false); }
+  if (locked()) setPlaying(true);
+  else if (!shopOpen && !pad.active) setPlaying(false);
 });
-addEventListener('mousemove', e => { if (playing) { dx += e.movementX; dy += e.movementY; } });
-addEventListener('mousedown', e => { if (!playing) return; mouse[e.button] = true; if (e.button === 0) fireQ = true; e.preventDefault(); });
+// browsers only allow sound after a click or key press
+for (const n of ['pointerdown', 'keydown']) addEventListener(n, () => initAudio(settings.vol), { capture: true });
+addEventListener('mousemove', e => { if (locked()) { dx += e.movementX; dy += e.movementY; pad.active = false; } });
+addEventListener('mousedown', e => {
+  pad.active = false;
+  if (!playing || shopOpen) return;
+  if (!locked()) { lockMouse(); return; }
+  mouse[e.button] = true; if (e.button === 0) fireQ = true; e.preventDefault();
+});
 addEventListener('mouseup', e => { mouse[e.button] = false; });
+addEventListener('wheel', () => { if (playing && !shopOpen) swapQ = 3; }, { passive: true });
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('keydown', e => {
   if (rebinding) {
@@ -118,34 +166,133 @@ addEventListener('keydown', e => {
     rebinding = null; drawBinds(); return;
   }
   if (!playing) return;
-  e.preventDefault();
+  pad.active = false;
+  if (!shopOpen) e.preventDefault();
   if (e.repeat) return;
+  if (binds.shop.includes(e.code) || (shopOpen && e.code === 'Escape')) { e.preventDefault(); toggleShop(); return; }
+  if (e.code === 'Escape' && !locked()) { setPlaying(false); return; }
   keys.add(e.code);
-  for (const a of Object.keys(binds) as Action[]) if (binds[a].includes(e.code)) {
-    queued.add(a);
-  }
+  if (shopOpen) return;
+  for (const a of Object.keys(binds) as Action[]) if (binds[a].includes(e.code)) queued.add(a);
 });
-addEventListener('keyup', e => { if (playing) e.preventDefault(); keys.delete(e.code); });
+addEventListener('keyup', e => { if (playing && !shopOpen) e.preventDefault(); keys.delete(e.code); });
 addEventListener('beforeunload', e => { if (playing) e.preventDefault(); });
+
+// ---- controller ----
+let padSprint = false, padCrouch = false, padLean = 0, wasSliding = false, turnBoost = 0, navT = 0;
+function padMenu(dt: number) {
+  const root = shopOpen ? $('shop') : $('panel');
+  if (shopOpen && (pad.pressed('b') || pad.pressed('view'))) { toggleShop(); return; }
+  if (pad.pressed('menu')) { if (shopOpen) toggleShop(); else $('play').click(); return; }
+  const el = document.activeElement as HTMLElement;
+  if (pad.pressed('a')) {
+    if (!root.contains(el)) moveFocus(root, 0, 1);
+    else if (el instanceof HTMLSelectElement) nudge(el, 1, true);
+    else el.click();
+    return;
+  }
+  const x = pad.held('right') || pad.lookX > 0.6 || pad.moveX > 0.6 ? 1 : pad.held('left') || pad.moveX < -0.6 ? -1 : 0;
+  const y = x ? 0 : pad.held('down') || pad.moveY > 0.6 ? 1 : pad.held('up') || pad.moveY < -0.6 ? -1 : 0;
+  if (!x && !y) { navT = 0; return; }
+  if (navT > 0) { navT -= dt; return; }
+  navT = navT === 0 ? 0.3 : 0.09;
+  if (x && (el instanceof HTMLSelectElement || el instanceof HTMLInputElement)) nudge(el, x, false);
+  else { moveFocus(root, x, y); sfx.tick(); }
+}
+function nudge(el: HTMLSelectElement | HTMLInputElement, by: number, wrapRound: boolean) {
+  if (el instanceof HTMLSelectElement) {
+    const n = el.options.length, i = wrapRound ? (el.selectedIndex + by + n) % n : Math.max(0, Math.min(n - 1, el.selectedIndex + by));
+    if (i === el.selectedIndex) return;
+    el.selectedIndex = i; el.dispatchEvent(new Event('change'));
+  } else { by > 0 ? el.stepUp() : el.stepDown(); el.dispatchEvent(new Event('input')); }
+}
+function padGame() {
+  const me = world.players[0];
+  if (pad.pressed('menu')) { if (locked()) document.exitPointerLock(); setPlaying(false); return; }
+  if (pad.pressed('view') || pad.pressed('up')) { toggleShop(); return; }
+  if (pad.pressed('a')) { queued.add('jump'); padCrouch = false; }
+  if (pad.pressed('x')) queued.add('reload');
+  if (pad.pressed('y')) swapQ = 3;
+  if (pad.pressed('rt')) fireQ = true;
+  if (pad.pressed('b')) { padCrouch = !padCrouch; if (padCrouch) queued.add('crouch'); }
+  if (wasSliding && !me.sliding) padCrouch = false; // stand back up after a slide
+  wasSliding = me.sliding;
+  // stick clicks sprint normally, and lean while aiming
+  const aiming = pad.held('lt');
+  if (!aiming) padLean = 0;
+  if (pad.pressed('l3')) { if (aiming) padLean = padLean === -1 ? 0 : -1; else { padSprint = true; padCrouch = false; } }
+  if (pad.pressed('r3') && aiming) padLean = padLean === 1 ? 0 : 1;
+  if (pad.moveY > -0.4) padSprint = false;
+}
+
+// Aim help for sticks only: the view slows near an enemy and follows a little of their movement.
+let assistOn: object | null = null, lastYaw = 0, lastPitch = 0, pullYaw = 0, pullPitch = 0;
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+function padLook(dt: number) {
+  const me = world.players[0], g = gunOf(me);
+  const mag = Math.min(1, Math.hypot(pad.lookX, pad.lookY)), curve = mag ? Math.pow(mag, 1.8) / mag : 0;
+  turnBoost = Math.abs(pad.lookX) > 0.95 ? Math.min(1, turnBoost + dt * 4) : 0;
+  const zoom = 1 - me.ads * (1 - (1 - g.zoom) * settings.adsSens * 0.8);
+  let slow = 1;
+  let best: { x: number; y: number; z: number } | null = null, bestOff = 0.09, by = 0, bp = 0;
+  if (settings.assist && me.dead <= 0) {
+    const e = eyePos(me);
+    const consider = (b: { x: number; y: number; z: number; dead: number }, h: number) => {
+      if (b.dead > 0) return;
+      const vx = b.x - e[0], vy = b.y + h - e[1], vz = b.z - e[2], d = Math.hypot(vx, vz);
+      if (d > 45 || d < 0.5) return;
+      const yaw = Math.atan2(-vx, -vz), pitch = Math.atan2(vy, d);
+      const off = Math.max(0, Math.hypot(wrap(yaw - me.yaw - me.recoilYaw), pitch - me.pitch - me.recoilPitch) - 0.35 / d);
+      if (off < bestOff && clear(e, [b.x, b.y + h, b.z], world.zones)) { best = b; bestOff = off; by = yaw; bp = pitch; }
+    };
+    for (const p of world.players) if (p !== me) consider(p, height(p) * 0.62);
+    for (const p of world.decoys) if (p.decoyOf !== 0) consider(p, 1.1);
+    for (const t of world.targets) consider(t, 1.1);
+    if (best) {
+      slow = 1 - 0.5 * (1 - bestOff / 0.09);
+      if (best === assistOn && (mag > 0.05 || Math.hypot(pad.moveX, pad.moveY) > 0.1)) { pullYaw += wrap(by - lastYaw) * 0.45; pullPitch += (bp - lastPitch) * 0.3; }
+      lastYaw = by; lastPitch = bp;
+    }
+  }
+  assistOn = best;
+  const ease = 1 - Math.exp(-30 * dt), py = pullYaw * ease, pp = pullPitch * ease;
+  pullYaw -= py; pullPitch -= pp;
+  const rate = settings.padSens * zoom * slow * dt;
+  look(me, -pad.lookX * curve * 4.2 * (1 + turnBoost * 0.45 * (1 - me.ads)) * rate + py, (settings.invert ? 1 : -1) * pad.lookY * curve * 2.7 * rate + pp);
+  frameDX += pad.lookX * 9; frameDY += pad.lookY * 6; // gun sway
+}
+const rumble = (strong: number, weak: number, ms: number) => { if (settings.rumble) pad.rumble(strong, weak, ms); };
+/** Name of the key or controller button for an action, whichever is in use. */
+const PAD_KEYS = { shop: 'view', gear1: 'lb', gear2: 'rb' } as const;
+const label = (a: keyof typeof PAD_KEYS) => pad.active ? pad.label(PAD_KEYS[a]) : keyName(binds[a][0] ?? '?');
 
 const input = emptyInput();
 const held = (a: Action) => binds[a].some(c => keys.has(c));
 function readInput() {
-  input.forward = +held('forward') - +held('back');
-  input.right = +held('right') - +held('left');
-  input.sprint = held('sprint');
-  input.crouch = held('crouch');
+  const p = pad.active, quiet = shopOpen; // while shopping you can walk, but not fight
+  input.forward = +held('forward') - +held('back') || (p && !quiet ? -pad.moveY : 0);
+  input.right = +held('right') - +held('left') || (p && !quiet ? pad.moveX : 0);
+  input.sprint = held('sprint') || (p && padSprint);
+  input.crouch = held('crouch') || (p && padCrouch);
   input.crouchPressed = queued.has('crouch'); input.jumpPressed = queued.has('jump');
   input.reloadPressed = queued.has('reload');
-  input.fire = mouse[0] || fireQ; input.ads = mouse[2];
-  input.lean = +held('leanRight') - +held('leanLeft');
+  input.fire = !quiet && (mouse[0] || fireQ || (p && pad.held('rt')));
+  input.ads = !quiet && (mouse[2] || (p && pad.held('lt')));
+  input.lean = +held('leanRight') - +held('leanLeft') || (p ? padLean : 0);
+  input.swap = queued.has('gun1') ? 1 : queued.has('gun2') ? 2 : queued.has('swap') ? 3 : swapQ;
+  input.gear1 = !quiet && (held('gear1') || queued.has('gear1') || (p && pad.held('lb')));
+  input.gear2 = !quiet && (held('gear2') || queued.has('gear2') || (p && pad.held('rb')));
+  input.shopping = shopOpen;
 }
 
+const gearNames = Object.fromEntries((['frag', 'flash', 'smoke', 'plate', 'knife', 'grapple', 'impulse', 'wall', 'decoy', 'molotov', 'hole', 'swap', 'pad'] as GearId[]).map(g => [g, gearInfo(g).name])) as Record<GearId, string>;
+let hitN = 0, headN = 0; // hits landed this tick, so a shotgun blast makes one sound
 let hitT = 0, feedT = 0, hurtT = 0, stepDist = 0, attacker = -1;
 const feed = (text: string, time = 1) => { feedT = time; $('feed').textContent = text; };
-function addKill(by: number, victim: number, head: boolean) {
+function addKill(by: number, victim: number, head: boolean, cause: GunId | GearId) {
   const row = document.createElement('div');
-  row.textContent = `${world.players[by].name}  ${head ? '⌖' : '▸'}  ${world.players[victim].name}`;
+  const how = cause in gearNames ? gearNames[cause as GearId] : gunInfo(cause as GunId).name;
+  row.textContent = by === victim ? `${world.players[by].name}  ▸  own ${how}` : `${world.players[by].name}  ${head ? '⌖ ' : ''}${how} ▸  ${world.players[victim].name}`;
   if (by === 0 || victim === 0) row.className = 'me';
   const list = $('killfeed');
   list.append(row);
@@ -154,31 +301,43 @@ function addKill(by: number, victim: number, head: boolean) {
 }
 function handleEvent(e: Ev) {
   const me = world.players[0], who = world.players[e.p], mine = e.p === 0;
+  const far = (at: number[]) => Math.hypot(at[0] - me.x, at[1] - me.y, at[2] - me.z);
   if (e.type === 'shot') {
-    if (mine) {
-      sfx.shot(); view.shot(e.end, e.hit, me.ads);
-      if (e.hit === 'body' || e.hit === 'head') {
-        hitT = 0.12; $('hitm').style.color = e.hit === 'head' ? '#ffd257' : e.shielded ? '#6fd8ff' : '#fff';
-        e.hit === 'head' ? sfx.head() : sfx.hit(settings.hitFx);
-      }
+    if (mine && !e.echo) {
+      sfx.shot(e.gun); view.shot(e.segs, e.gun, me.ads, true, null);
+      const k = Math.min(1, 0.15 + gunInfo(e.gun).kick * 0.25);
+      rumble(k, k * 0.7, 45 + k * 60);
     } else {
-      sfx.enemyShot(Math.hypot(who.x - me.x, who.z - me.z));
-      view.shot(e.end, e.hit, 0, [who.x - Math.sin(who.yaw) * 0.7, who.y + eyeHeight(who) - 0.3, who.z - Math.cos(who.yaw) * 0.7]);
-      if (e.victim === 0) { hurtT = 0.5; attacker = e.p; sfx.hurt(e.shielded); }
+      const from: [number, number, number] = e.echo ? e.segs[0].from! : [who.x - Math.sin(who.yaw) * 0.7, who.y + eyeHeight(who) - 0.3, who.z - Math.cos(who.yaw) * 0.7];
+      sfx.enemyShot(e.gun, far(from));
+      view.shot(e.segs, e.gun, 0, false, from);
     }
-    if (e.victim > 0) view.flashActor(e.victim, e.shielded);
+  } else if (e.type === 'hurt') {
+    if (e.victim === 0) { hurtT = 0.5; attacker = mine ? -1 : e.p; sfx.hurt(e.shielded); rumble(0.5, 0.6, 90); }
+    else if (mine) { hitN++; if (e.head) headN++; $('hitm').style.color = e.head ? '#ffd257' : e.shielded ? '#6fd8ff' : '#fff'; }
+    if (e.victim > 0 || e.decoy >= 0) view.flashActor(e.decoy >= 0 ? e.decoy : e.victim, e.shielded);
+  } else if (e.type === 'boom') {
+    const d = far(e.at);
+    view.boom(e.kind, e.at); sfx.boom(e.kind, d);
+    if (d < 9 && e.kind !== 'smoke') rumble(1 - d / 10, 0.5, 180);
   } else if (e.type === 'kill') {
-    if (e.victim >= 0) addKill(e.p, e.victim, e.head);
-    if (mine) {
+    if (e.victim >= 0) addKill(e.p, e.victim, e.head, e.with);
+    if (mine && e.victim !== 0) {
       hitT = 0.25; $('hitm').style.color = '#ff4b3e';
-      feed((e.head ? 'HEADSHOT' : 'DOWN') + (e.victim >= 0 ? '  ' + world.players[e.victim].name : ''));
-    } else if (e.victim === 0) feed(`${who.name} took you down`, 2.4);
+      feed((e.head ? 'HEADSHOT' : 'DOWN') + (e.victim >= 0 ? `  ${world.players[e.victim].name}  +${e.points}` : ''));
+    } else if (e.victim === 0) feed(mine ? 'That one was on you' : `${who.name} took you down`, 2.4);
   } else if (e.type === 'shieldBreak') { if (mine || e.victim === 0) sfx.shieldBreak(); }
   else if (mine) {
     if (e.type === 'land') { sfx.land(e.speed); view.land(e.speed); }
-    else if (e.type === 'spawn') hurtT = 0;
+    else if (e.type === 'spawn') { hurtT = 0; padCrouch = padSprint = false; }
     else if (e.type !== 'win') sfx[e.type]();
   }
+}
+function hitSounds() {
+  if (!hitN) return;
+  hitT = Math.max(hitT, 0.12);
+  headN * 2 >= hitN ? sfx.head() : sfx.hit(settings.hitFx);
+  hitN = headN = 0;
 }
 
 const graph = $<HTMLCanvasElement>('graph').getContext('2d')!;
@@ -200,6 +359,9 @@ function perf(ms: number) {
   }
 }
 
+const GUN_IDS = BRANCHES.flatMap(b => b.guns);
+const shownOpacity: Record<string, string> = {};
+function setOpacity(id: string, v: number) { const t = v.toFixed(2); if (shownOpacity[id] !== t) { shownOpacity[id] = t; $<HTMLElement>(id).style.opacity = t; } }
 const cross = Array.from($('cross').children) as HTMLElement[];
 let last = performance.now(), acc = 0, hudCache = '';
 function loop(now: number) {
@@ -208,20 +370,27 @@ function loop(now: number) {
   const dt = Math.min(0.1, Math.max(0, ms / 1000));
   perf(ms);
 
+  const wasPad = pad.connected;
+  pollPad();
+  if (wasPad && !pad.connected && playing && !locked()) setPlaying(false); // controller unplugged or out of battery
+  if (pad.active) playing && !shopOpen ? padGame() : padMenu(dt);
+
   // Mouse look is applied every rendered frame, not on the sim tick, for the lowest latency.
   const me = world.players[0];
-  const zoomSens = 1 - me.ads * (1 - 0.75 * settings.adsSens);
+  const zoomSens = 1 - me.ads * (1 - (1 - gunOf(me).zoom) * settings.adsSens);
   const sens = settings.sens * 0.022 * Math.PI / 180 * zoomSens;
   look(me, -dx * sens, -dy * sens);
   frameDX = dx; frameDY = dy; dx = dy = 0;
+  if (pad.active && playing && !shopOpen) padLook(dt);
 
   if (playing) {
     acc += dt;
     while (acc >= TICK) {
       readInput();
       step(world, [input, ...bots.map(b => updateBot(world, b, TICK))]);
-      queued.clear(); fireQ = false;
+      queued.clear(); fireQ = false; swapQ = 0;
       for (const e of world.events) handleEvent(e);
+      hitSounds();
       world.events.length = 0;
       if (me.grounded && !me.sliding) {
         stepDist += Math.hypot(me.x - me.px, me.z - me.pz);
@@ -240,14 +409,15 @@ function loop(now: number) {
   $('feed').style.opacity = String(Math.max(0, Math.min(1, feedT * 3)));
   hurtT -= dt;
   $('hurt').style.opacity = String(s.dead > 0 ? 0.8 : Math.max(0, hurtT));
-  if (attacker >= 0) {
-    const a = world.players[attacker];
+  const a = world.players[attacker]; // missing if a new game has fewer players
+  if (a) {
     const bearing = s.yaw - Math.atan2(-(a.x - s.x), -(a.z - s.z));
     $('dir').style.opacity = String(Math.max(0, Math.min(1, hurtT * 3)));
     $('dir').style.transform = `rotate(${bearing}rad)`;
   }
   const speed = Math.hypot(s.vx, s.vz);
-  const gap = 5 + (1 - s.ads) * (6 + speed * 1.1 + (s.grounded ? 0 : 10) + s.recoilPitch * 120);
+  const g = gunOf(s), held = gunId(s);
+  const gap = 5 + (1 - s.ads) * (g.hipSpread * innerHeight / 90 + speed * 0.8 + (s.grounded ? 0 : 10) + s.recoilPitch * 120);
   const show = s.ads < 0.5 && !s.sprinting && s.dead <= 0 ? '1' : '0';
   cross.forEach((c, i) => {
     const horiz = i < 2, dir = i % 2 ? 1 : -1;
@@ -255,20 +425,41 @@ function loop(now: number) {
     c.style.left = `${horiz ? dir * gap - 4 : -1}px`; c.style.top = `${horiz ? -1 : dir * gap - 4}px`;
     c.style.opacity = show;
   });
-  $<HTMLElement>('sbar').style.width = `${100 * s.shield / VITALS.shield}%`;
+  $<HTMLElement>('sbar').style.width = `${100 * s.shield / (s.plate ? VITALS.shield * 2 : VITALS.shield)}%`;
   $<HTMLElement>('hbar').style.width = `${100 * s.health / VITALS.health}%`;
   const acc100 = s.shots ? Math.round(100 * s.hits / s.shots) : 0;
   const board = bots.length
     ? `First to ${MATCH.killsToWin}\n` + [...world.players].sort((a, b) => b.kills - a.kills).map(p => `${p.name}  ${p.kills} / ${p.deaths}`).join('\n')
     : `Down: ${s.kills} · Accuracy: ${acc100}%`;
-  const banner = world.winner >= 0 ? (world.winner === 0 ? 'YOU WIN' : `${world.players[world.winner].name} WINS`) : s.dead > 0 ? `Respawning in ${Math.ceil(s.dead)}` : '';
-  const hud = `${s.ammo}|${s.reloading > 0}|${speed.toFixed(1)}|${board}|${banner}`;
+  const banner = world.winner >= 0 ? (world.winner === 0 ? 'YOU WIN' : `${world.players[world.winner].name} WINS`) : s.dead > 0 ? `Respawning in ${Math.ceil(s.dead)}\n${label('shop')} for the shop` : '';
+  // screen overlays
+  const e = eyePos(s);
+  const inSmoke = world.zones.some(z => z.kind === 'smoke' && z.t < 10.7 && z.t > 0.5 && Math.hypot(e[0] - z.x, e[1] - z.y, e[2] - z.z) < z.r * 0.95);
+  setOpacity('smoke', inSmoke ? 0.94 : 0);
+  setOpacity('blind', Math.min(1, s.blind * 1.4));
+  setOpacity('scope', g.scope && s.ads > 0.85 && s.dead <= 0 ? 1 : 0);
+  const gauge = g.heat ? s.heat : g.charge ? s.charge / g.charge : 0;
+  setOpacity('gauge', gauge > 0 ? 1 : 0);
+  if (gauge > 0) { $<HTMLElement>('gaugeBar').style.width = `${100 * gauge}%`; $<HTMLElement>('gaugeBar').style.background = s.locked > 0 ? '#ff4b3e' : g.heat ? '#ff9a4a' : '#7fe0ff'; }
+
+  const other = s.slots[1 - s.cur];
+  const count = g.heat ? (s.locked > 0 ? 'HOT' : '∞') : g.special === 'disc' ? (s.discOut ? '··' : '1') : s.reloading > 0 ? '··' : String(s.ammo[s.cur]);
+  // point at the shop only when there is something new to afford
+  const afford = !shopOpen && !world.range && canBuy(world, s) && GUN_IDS.some(id => !s.owned.includes(id) && !needs(world, s, id) && s.points >= priceOf(world, id));
+  const gear = s.gear.map((q, i) => `${label(i ? 'gear2' : 'gear1')}  ${q ? gearInfo(q.id).name + (q.n > 1 ? ` ×${q.n}` : '') : '–'}`).join('\n');
+  const hud = `${count}|${held}|${other}|${speed.toFixed(1)}|${board}|${banner}|${s.points}|${afford}|${gear}`;
   if (hud !== hudCache) {
     hudCache = hud;
-    $('ammo').innerHTML = `${s.reloading > 0 ? '··' : s.ammo}<small>${GUN.name} / ${GUN.mag}</small>`;
+    $('count').textContent = count;
+    $('gunName').textContent = g.name + (g.mag > 1 ? ` / ${g.mag}` : '');
+    $('other').textContent = other ? gunInfo(other).name : '';
+    $('gearHud').textContent = gear;
+    $('points').textContent = world.range ? `${label('shop')}: try any gun` : `${s.points} points${afford ? `  ·  ${label('shop')} to buy` : ''}`;
+    $('points').className = afford ? 'hud lit' : 'hud';
     $('score').textContent = board;
     $('banner').textContent = banner;
     $('speed').textContent = `${speed.toFixed(1)} m/s`;
   }
+  if (shopOpen) shop.update(world, s, label('shop'));
 }
 requestAnimationFrame(loop);
