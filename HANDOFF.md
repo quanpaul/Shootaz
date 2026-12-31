@@ -10,10 +10,13 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 - **Working style:** the owner is fairly new to AI and likes short build-and-playtest rounds. Start barebones, discuss unclear design ideas before building them.
 
 ## Where things stand
+- **Always push:** since 31 Dec the owner wants every finished round pushed to GitHub without asking, until they say otherwise.
 - All work is on branch `prototype-1`. `main` only has the initial commit.
 - The owner plays by opening `docs/index.html` (sent to them as `Shootaz.html`). GitHub Pages was suggested but not confirmed set up.
 - Owner's frame rate: 165 FPS (their screen's rate) on builds 1, 3 and 12. A drop to 60 on builds 10 and 11 was their laptop running on battery, not the game. The Video tab has a speed test that spots this kind of cap. There is room for better graphics; the owner wants characters and models that don't look like walking Legos.
 - **Build 6 (shop, guns, equipment, controllers)** got a "very nice" but no detailed notes. Owner playtested build 7 (mystery shop): "looking good". Build 8 (three maps): enjoyed, no favourite map yet, but Normal bots were far too strong and the VX-9 fired too fast; both changed in build 9. **Builds 9 to 12 (bots, multiplayer, duel maps, menu) have not had detailed feedback yet.** Build 5 got a brief "I like it so far"; whether the low bloom is too strong is still open.
+
+- **Build 14 (characters, Graphics setting):** "I really like everything you added". On High it just starts to dip below 165 FPS in matches; Medium holds 165. The speed test said about 70, because it puts 8 characters at point-blank range, a much heavier scene than a match.
 
 ## What's in the game
 - Sprint, crouch, slide, slide-hop, air strafing, mantle, Q / E lean
@@ -80,9 +83,11 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 4. **Map feedback.** Bot matches (clean 1v1 kills / kills over 20 m / seconds from spawn to first fight): Courtyard 49 / 5% / 4.0, Blockhouse 54 / 1% / 4.5, The Crown 52 / 3% / 4.3; old yard 38 / 53% / 2.0. Expect a few points of noise.
 5. **Multiplayer over the real internet is untested.** It was only tested between browsers on one machine with fake lag. First thing to ask the owner.
 6. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives are in the menu. Do not use ripped game audio.
-7. **Characters, next:** owner's speed test result on High is wanted; they may cut to one character if it hurts performance, but doubt it. Then first-person hands and better guns, then map lighting and props. Reloads and gun kick don't show on other players yet.
+7. **Characters, next:** win back the High dips (likely fix: Medium bodies for people further away) and make the speed test closer to a real match. Then first-person hands and better guns, then map lighting and props. Reloads and gun kick don't show on other players yet.
 8. **Multiplayer, later:** a relay (TURN) server for people whose networks block direct connections, a web link instead of sending the file, and a dedicated server if hosts' advantage or cheating ever matters.
 9. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.
+
+10. **Ability loadout:** owner is thinking about letting players choose their abilities before a match from a fixed pool. Pool not picked yet; Dash and Siphon are the first two.
 
 ## Code map
 - `src/config.ts` tuning numbers, gun and equipment tables, prices
