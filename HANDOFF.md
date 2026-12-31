@@ -52,15 +52,15 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 - **Gear economy instead of classes:** owner's idea, Counter-Strike style. Guns are kept for the match, equipment is used up (owner agreed). Prices aim for: stomping gets a showpiece before halfway, doing well can get one, getting stomped almost never does.
 - **Showpieces are different, not strictly better,** and pay a bonus to whoever kills the carrier, to limit snowballing.
 - **First-time experience is a goal:** keep things simple, uncluttered and intuitive for new players.
-- **Mystery shop:** only the four openers are shown at first; everything else is a blacked-out silhouette whose price shows on hover. Buying an opener in a match reveals its branch for good, and the first one also reveals the basic equipment. The target range only stocks what has been found. Discoveries are saved in the browser; every match still starts with 0 points and no bought guns.
+- **Mystery shop:** only the four openers are shown at first; everything else is a blacked-out silhouette whose price shows on hover. Buying an opener in a match reveals its branch for good, and the first one also reveals the basic equipment. The target range only stocks what has been found. A "Show everything" switch at the top right of the shop turns the mystery off. Discoveries are saved in the browser; every match still starts with 0 points and no bought guns.
 - **Performance beats looks:** owner is happy to simplify models and graphics for speed.
 - **Sprint-aim slowdown:** keep for now, might go later.
 
 ## Open items
-1. **Accounts:** owner wants email + username sign-up that saves progress. Not built: needs hosting and an account service first (Supabase suggested, emailed code instead of a password, guest play kept). `src/progress.ts` holds the object to sync.
+1. **Accounts:** tabled by the owner (not ready for Supabase yet). Plan if it comes back: hosting plus an account service, emailed code instead of a password, guest play kept. `src/progress.ts` holds the object to sync.
 2. **Owner playtest of builds 6 and 7.** Ask about prices, favourite and least favourite guns, and controller feel.
 3. **Balance to watch:** in bot-only matches the Overheater gets the most kills per owner and the Kickback Shotgun almost none (bots rarely get that close). Bots are not people, so confirm by playing.
-4. **Map:** next topic the owner wants to discuss.
+4. **Three maps:** one more open, one with lots of walls, one wild card. Goal: 1v1 fights, no cross-map beaming, no long runs. Two draft layouts for each are in `design/layouts.js`, waiting for the owner's picks. Tested with bot matches (clean 1v1 kills / kills over 20 m): Courtyard 54 / 4%, Freight 69 / 2%, Blockhouse 59 / 1%, Basket Weave 63 / 0%, Twin Pits 48 / 2%, The Crown 56 / 8%; current map 40 / 65%.
 5. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives are in the menu. Do not use ripped game audio.
 6. **Multiplayer:** wanted, not built.
 7. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.

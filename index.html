@@ -52,6 +52,7 @@
   #shopTop{display:flex;align-items:baseline;gap:18px;margin-bottom:8px} #shopTop h2{margin:0;font-size:28px}
   #shopPoints{color:#ffd257;font-weight:800;font-size:20px} #shopNote{flex:1;font-size:14px;opacity:.85}
   #shopTop button{width:auto;margin:0;padding:8px 16px;font-size:14px;background:#343c4a}
+  #shopTop label{margin:0;gap:7px;cursor:pointer;white-space:nowrap} #showAll{width:18px;height:18px;accent-color:#e07a2f}
   #guns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
   #gear{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
   #shop h3{margin:8px 0 4px;font-size:15px}
@@ -95,7 +96,7 @@
 <div class="hud" id="feed"></div>
 <div class="hud" id="banner"></div>
 <div id="shop"><div id="shopIn">
-  <div id="shopTop"><h2>Shop</h2><span id="shopPoints"></span><span id="shopNote" aria-live="polite"></span><button id="closeShop">Close</button></div>
+  <div id="shopTop"><h2>Shop</h2><span id="shopPoints"></span><span id="shopNote" aria-live="polite"></span><label id="showAllBox"><input type="checkbox" id="showAll"> Show everything</label><button id="closeShop">Close</button></div>
   <div id="shopDetail"><b id="shopName"></b><b id="shopCost"></b><span id="shopInfo"></span></div>
   <div id="guns"></div><h3>Equipment (carry two)</h3><div id="gear"></div>
 </div></div>
@@ -126,7 +127,6 @@
   <details><summary>Key bindings</summary><div id="binds"></div><button class="alt" id="reset">Reset to defaults</button></details>
   <details><summary>Progress</summary>
     <div class="keys" id="found"></div>
-    <button class="alt" id="showAll">Reveal the whole shop (spoilers)</button>
     <button class="alt" id="hideAll">Start over as a new player</button>
   </details>
 </div></div>

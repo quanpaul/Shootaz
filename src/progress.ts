@@ -14,8 +14,12 @@ export function setBranches(branches: Branch[]) {
   try { localStorage.setItem(KEY, JSON.stringify(progress)); } catch { /* storage unavailable */ }
 }
 
+/** The shop's "Show everything" switch. It doesn't touch what has been discovered. */
+export const view = { all: false };
+
 /** Openers are always shown. Buying one reveals its branch for good; the first one also reveals the basic equipment. */
 export function revealed(id: GunId | GearId): boolean {
+  if (view.all) return true;
   const branch = id in GEAR ? gearInfo(id as GearId).branch : gunInfo(id as GunId).branch;
   if (!(id in GEAR) && gunInfo(id as GunId).tier <= 1) return true;
   return branch ? progress.branches.includes(branch) : progress.branches.length > 0;

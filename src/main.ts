@@ -6,7 +6,7 @@ import { initAudio, setVolume, sfx } from './audio';
 import { HITS } from './hitsounds';
 import { moveFocus, pad, pollPad } from './pad';
 import { createShop } from './shop';
-import { discover, progress, revealed, setBranches } from './progress';
+import { discover, progress, revealed, setBranches, view as shopView } from './progress';
 
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const canvas = $<HTMLCanvasElement>('game');
@@ -14,7 +14,7 @@ let world: State;
 let bots: Bot[] = [];
 const view = createView(canvas);
 
-const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, scale: 1, vol: 0.6, padSens: 1, assist: 1, rumble: 1, invert: 0 };
+const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, scale: 1, vol: 0.6, padSens: 1, assist: 1, rumble: 1, invert: 0, showAll: 0 };
 Object.assign(settings, { hitFx: 0, soundSet: 0 });
 const choices: Record<string, string> = { mode: 'match', skill: 'normal', bots: '4' };
 try { Object.assign(choices, JSON.parse(localStorage.getItem('shootaz-match') ?? '{}')); } catch { /* storage unavailable */ }
@@ -132,12 +132,14 @@ const shop = createShop($('shop'), (id: GunId | GearId) => {
   const before = shop.hidden();
   const why = before.has(id) ? shop.howToReveal(id) + (world.range ? ' in a match' : '') : buy(world, world.players[0], id);
   shop.message = why; why ? sfx.deny() : sfx.buy();
-  if (!why && !world.range && discover(id)) { sfx.reveal(); shop.celebrate(before); drawProgress(); }
+  if (!why && !world.range && discover(id)) { if (before.size) { sfx.reveal(); shop.celebrate(before); } drawProgress(); }
   if (why) setTimeout(() => { if (shop.message === why) shop.message = ''; }, 1600);
 });
 $('closeShop').onclick = toggleShop;
 function drawProgress() { $('found').textContent = `${progress.branches.length} of ${BRANCHES.length} branches discovered`; }
-$('showAll').onclick = () => { setBranches(BRANCHES.map(b => b.id)); drawProgress(); };
+const showAll = $<HTMLInputElement>('showAll');
+shopView.all = showAll.checked = !!settings.showAll;
+showAll.onchange = () => { shopView.all = showAll.checked; settings.showAll = +showAll.checked; save(); };
 $('hideAll').onclick = () => { setBranches([]); drawProgress(); };
 drawProgress();
 
@@ -204,7 +206,7 @@ function padMenu(dt: number) {
   if (!x && !y) { navT = 0; return; }
   if (navT > 0) { navT -= dt; return; }
   navT = navT === 0 ? 0.3 : 0.09;
-  if (x && (el instanceof HTMLSelectElement || el instanceof HTMLInputElement)) nudge(el, x, false);
+  if (x && (el instanceof HTMLSelectElement || (el instanceof HTMLInputElement && el.type === 'range'))) nudge(el, x, false);
   else { moveFocus(root, x, y); sfx.tick(); }
 }
 function nudge(el: HTMLSelectElement | HTMLInputElement, by: number, wrapRound: boolean) {
