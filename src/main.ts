@@ -12,10 +12,12 @@ let bots: Bot[] = [];
 const view = createView(canvas);
 
 const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, scale: 1, vol: 0.6 };
-Object.assign(settings, { hitFx: 0, headFx: 0 });
+Object.assign(settings, { hitFx: 0, headFx: 0, soundSet: 0 });
 const choices: Record<string, string> = { mode: 'match', skill: 'normal', bots: '4' };
 try { Object.assign(choices, JSON.parse(localStorage.getItem('shootaz-match') ?? '{}')); } catch { /* storage unavailable */ }
 try { Object.assign(settings, JSON.parse(localStorage.getItem('shootaz') ?? '{}')); } catch { /* storage unavailable */ }
+// the sound list changed, so an old saved pick would point at the wrong sound
+if (settings.soundSet !== 2) Object.assign(settings, { hitFx: 0, headFx: 0, soundSet: 2 });
 for (const key of Object.keys(settings)) {
   const el = $<HTMLInputElement>(key); if (el?.type !== 'range') continue;
   const out = el.nextElementSibling as HTMLElement;
