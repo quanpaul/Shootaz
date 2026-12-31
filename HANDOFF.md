@@ -60,8 +60,8 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 
 ## Open items
 1. **Accounts:** tabled by the owner (not ready for Supabase yet). Plan if it comes back: hosting plus an account service, emailed code instead of a password, guest play kept. `src/progress.ts` holds the object to sync.
-2. **Owner playtest of builds 6 and 7.** Ask about prices, favourite and least favourite guns, and controller feel.
-3. **Balance to watch:** in bot-only matches the Overheater gets the most kills per owner and the Kickback Shotgun almost none (bots rarely get that close). Bots are not people, so confirm by playing.
+2. **Owner notes still wanted on builds 6 to 8.** Ask about prices, favourite and least favourite guns, and controller feel.
+3. **Balance to watch:** on the old open yard, bots did best with the Overheater and barely used the Kickback Shotgun. On the new, tighter maps the Kickback is now among their top guns. Bots are not people, so confirm by playing.
 4. **Map feedback.** Bot matches (clean 1v1 kills / kills over 20 m / seconds from spawn to first fight): Courtyard 49 / 5% / 4.0, Blockhouse 54 / 1% / 4.5, The Crown 52 / 3% / 4.3; old yard 38 / 53% / 2.0. Expect a few points of noise.
 5. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives are in the menu. Do not use ripped game audio.
 6. **Multiplayer:** wanted, not built.
