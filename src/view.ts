@@ -106,6 +106,10 @@ export function createView(canvas: HTMLCanvasElement) {
     a.id = p.id;
     const h = height(p), k = (h - 0.35) / 1.45;
     a.body.scale.y = k; a.body.position.y = 0.725 * k; a.head.position.y = h - 0.165;
+    // lean the head and gun out to where they can actually be hit
+    const e = p.lean ? eyePos(p) : null, out = e ? (e[0] - p.x) * Math.cos(p.yaw) - (e[2] - p.z) * Math.sin(p.yaw) : 0;
+    a.head.position.x = out; a.head.rotation.z = -out * 0.4; a.body.position.x = out * 0.4; a.body.rotation.z = -Math.atan2(out * 0.8, 1.45 * k);
+    a.gun.position.x = 0.27 * (out < -0.05 ? -1 : 1) + out * 0.8;
     a.gun.position.y = h - 0.65; a.gun.geometry = gunGeometry(gunId(p));
     a.g.position.set(p.px + (p.x - p.px) * alpha, p.py + (p.y - p.py) * alpha, p.pz + (p.z - p.pz) * alpha);
     a.g.rotation.set(p.dead > 0 ? Math.min(1.5, (2.5 - p.dead) * 6) : 0, p.yaw, 0);

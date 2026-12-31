@@ -95,7 +95,7 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 
 ## Known gaps
 - Multiplayer: PeerJS's free server introduces players and has no uptime promise; there is no relay, so some strict networks can't connect. Testing helpers: set `shootaz-lag` (`{"ms":60,"jitter":25}`) or `shootaz-broker` in localStorage. Hosts could cheat; fine among friends.
-- Other players' lean is not drawn (bots don't lean today).
+- Bots don't lean.
 - Bots use stairs and drop off edges, but don't jump onto crates.
 - Headless Chrome has no GPU, so frame rate has to come from the owner's machine.
 - Controllers were only tested with simulated ones, never real hardware. Controller buttons can't be remapped yet.
