@@ -5,14 +5,16 @@ import { buy, createPlayer, emptyInput, removePlayer, addPlayer, rebuild, stepPl
 import type { Skill, GearId, GunId } from './config';
 import type { MapId } from './world';
 
-const VERSION = 10;            // both sides must run the same build
+const VERSION = 12;            // both sides must run the same build
 const SEND_EVERY = 3;          // host sends 40 snapshots a second
 const DELAY = 10;              // guests see others this many ticks (83 ms) in the past, so movement stays smooth
 const PREFIX = 'shootaz-game-';
 
+export interface Lobby { players: string[]; map: MapId | 'random'; limit: number; skill: Skill; bots: number; }
 export interface Start { map: MapId; skill: Skill; limit: number; }
 interface Hooks {
   status(text: string): void;
+  lobby(l: Lobby): void;                                           // guest: waiting for the host to start
   start(id: number, s: Start, roster: [number, string][]): void; // guest: a match begins
   event(e: Ev): void;                                              // guest: something happened
   ended(reason: string): void;                                     // guest: back to playing alone
@@ -25,12 +27,13 @@ interface Snap { t: number; p: Pose[]; q: [number, Proj['kind'], number, number,
 export const net = {
   role: 'off' as 'off' | 'host' | 'guest',
   code: '', id: 0, ping: 0,
+  live: false,                 // a match is running, rather than everyone waiting in the lobby
   nudge: [0, 0, 0],            // smooths over small corrections from the host
   get online() { return net.role !== 'off'; },
   guests: () => [...guests],
 };
 let peer: Peer | null = null, hooks: Hooks, guests: Guest[] = [], hostConn: DataConnection | null = null;
-let match = 0, info: Start | null = null, outbox: Ev[] = [];
+let match = 0, info: Start | null = null, room: Lobby | null = null, outbox: Ev[] = [];
 
 // Handy for testing: a different introduction server, or pretend lag in milliseconds.
 const debug = (k: string) => { try { return JSON.parse(localStorage.getItem('shootaz-' + k) ?? 'null'); } catch { return null; } };
@@ -53,7 +56,7 @@ export function leave() {
   for (const g of guests) { send(g.conn, { k: 'bye' }); }
   if (hostConn) send(hostConn, { k: 'bye' });
   const p = peer; peer = null; setTimeout(() => p?.destroy(), 100);
-  guests = []; hostConn = null; net.role = 'off'; net.code = ''; net.id = 0; net.nudge = [0, 0, 0]; outbox = [];
+  guests = []; hostConn = null; net.role = 'off'; net.live = false; net.code = ''; net.id = 0; net.nudge = [0, 0, 0]; outbox = [];
 }
 
 // ---------------------------------------------------------------- host
@@ -71,7 +74,9 @@ export function host(h: Hooks, world: () => State) {
     const g: Guest = { conn, id: -1, name: '', queue: new Map(), next: 1, ready: false, heard: performance.now(), ping: 0, stamp: 0 };
     const drop = () => {
       if (!guests.includes(g)) return;
-      guests = guests.filter(q => q !== g); removePlayer(world(), g.id); h.people(); roster(world());
+      guests = guests.filter(q => q !== g);
+      if (net.live) { removePlayer(world(), g.id); roster(world()); }
+      h.people();
     };
     receive(conn, m => {
       g.heard = performance.now();
@@ -79,11 +84,15 @@ export function host(h: Hooks, world: () => State) {
         if (guests.includes(g)) return;
         if (m.v !== VERSION) { send(conn, { k: 'no', why: 'You have different versions of the game. Get the newest file from the host.' }); return; }
         if (guests.length >= 7) { send(conn, { k: 'no', why: 'That game is full.' }); return; }
-        g.name = String(m.name || 'Guest').slice(0, 14); guests.push(g);
-        g.id = addPlayer(world(), unique(world(), g.name)).id;
-        welcome(g, world()); roster(world()); h.people();
+        g.name = String(m.name || 'Guest').slice(0, 14);
+        const taken = [room?.players[0], ...guests.map(q => q.name)];
+        for (let n = 2, base = g.name; taken.includes(g.name); n++) g.name = `${base} ${n}`;
+        guests.push(g);
+        // straight into the match if one is running, otherwise into the lobby
+        if (net.live) { g.id = addPlayer(world(), unique(world(), g.name)).id; welcome(g, world()); roster(world()); }
+        h.people();
       } else if (m.k === 'in' && m.m === match) { g.stamp = m.s; g.ping = m.g; for (const i of m.i) if (i[0] >= g.next) g.queue.set(i[0], unpack(i)); }
-      else if (m.k === 'buy' && m.m === match && guests.includes(g)) buy(world(), world().players[g.id], m.id as GunId | GearId);
+      else if (m.k === 'buy' && net.live && m.m === match && guests.includes(g)) buy(world(), world().players[g.id], m.id as GunId | GearId);
       else if (m.k === 'bye') drop();
     });
     conn.on('close', drop); conn.on('error', drop);
@@ -91,12 +100,17 @@ export function host(h: Hooks, world: () => State) {
 }
 const unique = (w: State, name: string) => { let n = name, i = 2; while (w.players.some(p => !p.gone && p.name === n)) n = `${name} ${i++}`; return n; };
 const names = (w: State) => w.players.map((p): [number, string] => [p.id, p.name]);
-function welcome(g: Guest, w: State) { g.queue.clear(); g.next = 1; g.ready = false; send(g.conn, { k: 'start', m: match, id: g.id, ...info, r: names(w) }); }
+function welcome(g: Guest, w: State) { g.queue.clear(); g.next = 1; g.ready = false; g.heard = performance.now(); send(g.conn, { k: 'start', m: match, id: g.id, ...info, r: names(w) }); }
 function roster(w: State) { for (const g of guests) send(g.conn, { k: 'names', m: match, r: names(w) }); }
 
+/** Host: everyone waits together. Call again whenever something about the lobby changes. */
+export function hostLobby(l: Lobby) {
+  net.live = false; room = l;
+  for (const g of guests) send(g.conn, { k: 'lobby', l });
+}
 /** Host: a new match began. Puts the guests into it. */
 export function hostMatch(w: State, s: Start) {
-  match = (match + 1) % 1e6; info = s; outbox = [];
+  net.live = true; match = (match + 1) % 1e6; info = s; outbox = [];
   for (const g of guests) g.id = addPlayer(w, unique(w, g.name)).id;
   for (const g of guests) welcome(g, w);
 }
@@ -121,7 +135,7 @@ const OWN = Object.keys(createPlayer(0, '', 0, 0)).filter(k => !SKIP.has(k)) as 
 
 /** Host: call after every tick. */
 export function hostSend(w: State) {
-  if (!guests.length) return;
+  if (!guests.length || !net.live) return;
   outbox.push(...w.events);
   if (w.tick % SEND_EVERY) return;
   const now = performance.now();
@@ -164,9 +178,13 @@ export function join(h: Hooks, code: string, name: string, world: () => State) {
       heard = performance.now();
       if (m.k === 'no') fail(m.why);
       else if (m.k === 'bye') fail('The host ended the game.');
-      else if (m.k === 'start') {
+      else if (m.k === 'lobby') {
         settled = true; clearTimeout(timer);
-        hostConn = c; net.role = 'guest'; net.code = code.toUpperCase(); net.id = m.id; match = m.m;
+        hostConn = c; net.role = 'guest'; net.code = code.toUpperCase(); net.live = false; net.nudge = [0, 0, 0]; match = -1;
+        h.lobby(m.l);
+      } else if (m.k === 'start') {
+        settled = true; clearTimeout(timer);
+        hostConn = c; net.role = 'guest'; net.live = true; net.code = code.toUpperCase(); net.id = m.id; match = m.m;
         snaps = []; late = []; waiting = []; seq = 0; lastT = -1; offset = null; net.nudge = [0, 0, 0];
         h.start(m.id, { map: m.map, skill: m.skill, limit: m.limit }, m.r);
       } else if (m.m !== match || net.role !== 'guest') return;

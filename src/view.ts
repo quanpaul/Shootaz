@@ -153,6 +153,7 @@ export function createView(canvas: HTMLCanvasElement) {
     a.flash -= dt;
     if (a.flash <= 0) a.body.material = teamColors[team % teamColors.length];
   }
+  let showGun = true;
   let me = 0; // whose eyes we look through
   function syncPlayers(s: State, alpha: number, dt: number) {
     let n = 0;
@@ -344,7 +345,7 @@ export function createView(canvas: HTMLCanvasElement) {
     effects(w, alpha, dt);
     syncTargets(w, alpha);
     syncPlayers(w, alpha, dt);
-    gun.visible = s.dead <= 0 && !(g.scope && s.ads > 0.85);
+    gun.visible = showGun && s.dead <= 0 && !(g.scope && s.ads > 0.85);
 
     renderer.info.autoReset = false; renderer.info.reset();
     timeStart();
@@ -372,14 +373,15 @@ export function createView(canvas: HTMLCanvasElement) {
   function speedTest(w: State, hfov: number, eyeAt: number, ms: number) {
     const s = w.players[me], keep = [s.yaw, s.pitch], dot = new Uint8Array(4), each: number[] = [];
     const draw = (n: number) => { s.yaw = n * 0.11; frame(w, 1, 0.001, hfov, eyeAt, 0, 0, 1, [0, 0, 0]); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, dot); };
+    const hadGun = showGun; showGun = true;
     testing = true; s.pitch = 0;
     for (let i = 0; i < 30; i++) draw(i); // warm up
     const end = performance.now() + ms;
     for (let i = 0; performance.now() < end; i++) { const t = performance.now(); draw(i); each.push(performance.now() - t); }
-    [s.yaw, s.pitch] = keep; testing = false;
+    [s.yaw, s.pitch] = keep; testing = false; showGun = hadGun;
     each.sort((a, b) => a - b);
     return { average: each.reduce((a, b) => a + b, 0) / each.length, slow: each[Math.floor(each.length * 0.99)] };
   }
 
-  return { setMap, setDetail, speedTest, gpu: () => gpuMs, setMe: (id: number) => { me = id; }, frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
+  return { showGun: (v: boolean) => { showGun = v; }, setMap, setDetail, speedTest, gpu: () => gpuMs, setMe: (id: number) => { me = id; }, frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
 }

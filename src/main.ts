@@ -6,7 +6,7 @@ import { initAudio, setVolume, sfx } from './audio';
 import { HITS } from './hitsounds';
 import { moveFocus, pad, pollPad } from './pad';
 import { DUEL_MAPS, MAPS, MATCH_MAPS, type MapId } from './world';
-import { guestFrame, guestInputs, guestTick, host, hostMatch, hostSend, join, leave, net, requestBuy } from './net';
+import { guestFrame, guestInputs, guestTick, host, hostLobby, hostMatch, hostSend, join, leave, net, requestBuy, type Lobby } from './net';
 import { createShop } from './shop';
 import { discover, progress, revealed, setBranches, view as shopView } from './progress';
 
@@ -45,6 +45,7 @@ const save = () => {
 let me = 0;                    // which player is you: 0, unless you joined someone else's game
 let ownedSeen = 1;
 const meNow = () => world.players[me];
+let stage: 'home' | 'match' = 'home'; // home: in the menu or the lobby, with an empty map behind it
 function newGame() {
   if (net.role === 'guest') return; // the host decides
   $('killfeed').textContent = '';
@@ -55,7 +56,7 @@ function newGame() {
   if (online) world.players[0].name = myName();
   bots = Array.from({ length: n }, (_, i) => createBot(i + 1));
   setMe(0);
-  if (online) hostMatch(world, { map, skill: choices.skill as Skill, limit: +choices.limit });
+  if (online && stage === 'match') hostMatch(world, { map, skill: choices.skill as Skill, limit: +choices.limit });
 }
 function setMe(id: number) {
   me = id; ownedSeen = 1; attacker = -1; view.setMe(id); view.setMap(world.map);
@@ -69,7 +70,7 @@ for (const key of Object.keys(choices)) {
     choices[key] = el.value;
     // a duel map means a duel, unless you then choose otherwise
     if (key === 'map' && MAPS[el.value as MapId]?.duel) { choices.bots = net.online ? '0' : '1'; $<HTMLSelectElement>('bots').value = choices.bots; }
-    save(); newGame(); $('play').textContent = 'CLICK TO PLAY';
+    save(); newGame(); tellLobby(); drawMenu();
   };
 }
 for (const key of ['assist', 'rumble', 'invert', 'detail']) {
@@ -120,34 +121,90 @@ try { nameBox.value = localStorage.getItem('shootaz-name') ?? ''; } catch { /* s
 const myName = () => { const n = nameBox.value.trim(); return !n || n === 'You' ? 'Player' : n; };
 nameBox.onchange = () => { try { localStorage.setItem('shootaz-name', nameBox.value.trim()); } catch { /* storage unavailable */ } };
 const netStatus = (t: string) => { $('netStatus').textContent = t; };
-function drawNet() {
-  const { role } = net, friends = net.guests();
-  $('netStart').style.display = role === 'off' ? '' : 'none';
+const lobbyNow = (): Lobby => ({ players: [myName(), ...net.guests().map(g => g.name)], map: choices.map as MapId | 'random', limit: +choices.limit, skill: choices.skill as Skill, bots: +choices.bots });
+/** Host: lets everyone in the lobby see the current settings and who is here. */
+function tellLobby() { if (net.role === 'host' && stage === 'home') hostLobby(lobbyNow()); }
+let lobby: Lobby | null = null; // guest: what the host last told us
+const describe = (l: Lobby) => `${l.map === 'random' ? 'Random map' : MAPS[l.map].name} · first to ${l.limit || (l.players.length + l.bots <= 2 ? 10 : 20)} · ${l.bots ? `${l.bots} ${l.skill} bot${l.bots > 1 ? 's' : ''}` : 'no bots'}`;
+
+let tab = 'play';
+function showTab(t: string) {
+  if (net.online && t === 'play') t = 'friends'; // in a room, the lobby takes the place of the Play tab
+  tab = t;
+  for (const b of document.querySelectorAll<HTMLElement>('#tabs button')) { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-selected', String(b.dataset.tab === t)); }
+  for (const d of document.querySelectorAll<HTMLElement>('.tab')) d.classList.toggle('on', d.id === `tab-${t}`);
+}
+for (const b of document.querySelectorAll<HTMLElement>('#tabs button')) b.onclick = () => showTab(b.dataset.tab!);
+
+/** Puts the whole menu in line with where you are: home, lobby, or paused in a match. */
+function drawMenu() {
+  const { role } = net, inMatch = stage === 'match', guest = role === 'guest', people = net.guests();
+  document.body.classList.toggle('home', !inMatch); view.showGun(inMatch);
+  const play = $<HTMLButtonElement>('play');
+  play.disabled = guest && !inMatch;
+  play.textContent = inMatch ? (played ? 'RESUME' : 'CLICK TO PLAY') : guest ? 'WAITING FOR THE HOST TO START' : role === 'host' ? 'START MATCH' : 'PLAY';
+  $('quit').style.display = inMatch ? '' : 'none';
+  $('quit').textContent = role === 'host' ? 'End match' : guest ? 'Leave game' : 'Leave match';
+  // match settings: on the Play tab when alone, in the lobby when hosting, hidden once a match is running
+  const setup = $('setup');
+  (role === 'host' ? $('lobbySetup') : $('tab-play')).append(setup);
+  setup.style.display = inMatch || guest ? 'none' : '';
+  $<HTMLSelectElement>('mode').closest('label')!.style.display = role === 'host' ? 'none' : '';
+  $('matchInfo').textContent = inMatch ? `${world.map.name}${world.range ? '' : ` · first to ${killLimit(world)}`}. Leave the match to change the map or settings.` : '';
+  document.querySelector<HTMLElement>('#tabs [data-tab=play]')!.style.display = role === 'off' ? '' : 'none';
+  $('friendsTab').textContent = role === 'off' ? 'Friends' : 'Lobby';
+  $('netStart').style.display = role === 'off' && !inMatch ? '' : 'none';
   $('netRoom').style.display = role === 'off' ? 'none' : '';
   $('roomCode').textContent = net.code;
   $('copyCode').style.display = role === 'host' ? '' : 'none';
-  $('leaveRoom').textContent = role === 'host' ? 'Close the room' : 'Leave the game';
-  for (const key of ['mode', 'map', 'limit', 'skill', 'bots']) $<HTMLSelectElement>(key).disabled = role === 'guest' || (role === 'host' && key === 'mode');
-  if (role === 'host') netStatus(friends.length ? `Playing with ${friends.map(g => g.name).join(', ')}` : 'Send this code to a friend. They need this same game file, then type the code and press Join.');
-  if (role === 'guest') netStatus('Connected. The host picks the map and settings.');
+  $('leaveRoom').style.display = inMatch ? 'none' : ''; // the button at the top does this during a match
+  $('leaveRoom').textContent = role === 'host' ? 'Close the room' : 'Leave the room';
+  const list = $('lobbyList'); list.textContent = '';
+  const names = role === 'host' ? [myName(), ...people.map(g => g.name)] : inMatch ? world.players.filter(p => !p.gone).map(p => p.name) : lobby?.players ?? [];
+  names.forEach((n, i) => {
+    const row = document.createElement('div'), note = document.createElement('span');
+    row.textContent = n; note.textContent = i === 0 ? 'Host' : ''; row.append(note); list.append(row);
+  });
+  if (role === 'host') netStatus(people.length ? '' : 'Send this code to a friend. They open this same game file, choose Friends, type the code and press Join.');
+  else if (guest) netStatus(inMatch ? 'The match is on.' : lobby ? `Up next: ${describe(lobby)}. The host starts the match.` : '');
+  else if (inMatch) netStatus('Leave this match first to play with friends.');
+  showTab(tab);
 }
+let played = false; // has this match been entered yet
+function goHome(to = net.online ? 'friends' : 'play') {
+  stage = 'home'; played = false; lobby = net.role === 'guest' ? lobby : null;
+  showShop(false); if (locked()) document.exitPointerLock();
+  setPlaying(false); feedT = 0; hurtT = 0;
+  newGame(); tellLobby(); tab = to; drawMenu();
+}
+$('quit').onclick = () => { if (net.role === 'guest') leave(); goHome(); };
 const netHooks = {
   status: netStatus,
-  people() { drawNet(); if (net.role === 'host' && world.players[0].name === 'You') { choices.bots = '0'; $<HTMLSelectElement>('bots').value = '0'; newGame(); } },
+  people() {
+    if (!wasHost) { wasHost = true; choices.bots = '0'; $<HTMLSelectElement>('bots').value = '0'; choices.mode = 'match'; $<HTMLSelectElement>('mode').value = 'match'; newGame(); tab = 'friends'; }
+    tellLobby(); drawMenu();
+  },
+  lobby(l: Lobby) {
+    lobby = l;
+    world = createState(0, l.skill, l.map === 'random' ? 'courtyard' : l.map); bots = []; setMe(0);
+    if (stage === 'match' || tab === 'play') goHome('friends'); else { tab = 'friends'; drawMenu(); }
+  },
   start(id: number, s: { map: MapId; skill: Skill; limit: number }, roster: [number, string][]) {
     world = createState(0, s.skill, s.map, s.limit);
     world.ghost = true; bots = [];
     world.players = [];
     for (const [i, name] of roster) world.players[i] = createPlayer(i, name, 0, 0);
-    $('killfeed').textContent = ''; setMe(id); drawNet();
+    $('killfeed').textContent = ''; stage = 'match'; played = playing; setMe(id); drawMenu();
+    if (!playing) sfx.reveal(); // time to click in
   },
   event: (e: Ev) => { handleEvent(e); },
-  ended(reason: string) { showShop(false); if (locked()) document.exitPointerLock(); setPlaying(false); newGame(); drawNet(); netStatus(reason); $('play').textContent = 'CLICK TO PLAY'; },
+  ended(reason: string) { wasHost = false; goHome('friends'); netStatus(reason); },
 };
+let wasHost = false;
 $('hostRoom').onclick = () => { initAudio(settings.vol); host(netHooks, () => world); };
 $('joinRoom').onclick = () => { initAudio(settings.vol); if (codeBox.value.trim().length < 5) { netStatus('Type the 5-letter code from your friend.'); codeBox.focus(); return; } join(netHooks, codeBox.value, myName(), () => world); };
 codeBox.onkeydown = e => { if (e.key === 'Enter') $('joinRoom').click(); };
-$('leaveRoom').onclick = () => { leave(); newGame(); drawNet(); netStatus(''); };
+$('leaveRoom').onclick = () => { leave(); wasHost = false; goHome('friends'); netStatus(''); };
 $('copyCode').onclick = async () => { let ok = true; try { await navigator.clipboard.writeText(net.code); } catch { ok = false; } $('copyCode').textContent = ok ? 'Copied' : net.code; setTimeout(() => { $('copyCode').textContent = 'Copy code'; }, 1500); };
 addEventListener('pagehide', () => { if (net.online) leave(); });
 
@@ -166,9 +223,9 @@ async function lockMouse() {
 function setPlaying(v: boolean) {
   playing = v;
   $('menu').style.display = v ? 'none' : 'flex';
-  $('play').textContent = 'RESUME';
+  if (v) played = true;
   if (v) (document.activeElement as HTMLElement)?.blur();
-  else { showShop(false); keys.clear(); mouse.fill(false); }
+  else { showShop(false); keys.clear(); mouse.fill(false); drawMenu(); }
 }
 function showShop(v: boolean) {
   shopOpen = v; shop.message = '';
@@ -220,6 +277,7 @@ drawProgress();
 $('play').onclick = () => {
   initAudio(settings.vol);
   rebinding = null; drawBinds();
+  if (stage === 'home') { stage = 'match'; played = false; newGame(); drawMenu(); }
   // a controller doesn't need the mouse captured
   if (pad.active) setPlaying(true); else lockMouse();
 };
@@ -267,7 +325,11 @@ let padSprint = false, padCrouch = false, padLean = 0, wasSliding = false, turnB
 function padMenu(dt: number) {
   const root = shopOpen ? $('shop') : $('panel');
   if (shopOpen && (pad.pressed('b') || pad.pressed('view'))) { toggleShop(); return; }
-  if (pad.pressed('menu')) { if (shopOpen) toggleShop(); else $('play').click(); return; }
+  if (pad.pressed('menu')) { if (shopOpen) toggleShop(); else if (stage === 'match') $('play').click(); return; }
+  if (!shopOpen && (pad.pressed('lb') || pad.pressed('rb'))) {
+    const t = [...document.querySelectorAll<HTMLElement>('#tabs button')].filter(b => b.offsetParent), i = t.findIndex(b => b.dataset.tab === tab);
+    showTab(t[(i + (pad.pressed('rb') ? 1 : -1) + t.length) % t.length].dataset.tab!); $('play').focus(); sfx.tick(); return;
+  }
   const el = document.activeElement as HTMLElement;
   if (pad.pressed('a')) {
     if (!root.contains(el)) moveFocus(root, 0, 1);
@@ -472,21 +534,24 @@ function advance(dt: number) {
       if (stepDist > (me.sprinting ? 2.4 : 2)) { stepDist = 0; sfx.step(); }
     }
     // a finished match starts over once the result has been shown
-    if (world.winner >= 0 && world.over <= 0) newGame();
+    if (world.winner >= 0 && world.over <= 0 && net.role !== 'guest') { if (net.role === 'host') goHome(); else newGame(); }
+    if (stage === 'home') return;
   }
 }
 // Browsers stop drawing hidden tabs. If the host switches tabs, this keeps the match running for everyone else.
 try {
   const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 16)'], { type: 'text/javascript' })));
   w.onmessage = () => {
-    if (!document.hidden || !net.online) return;
+    if (!document.hidden || !net.online || stage !== 'match') return;
     const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
     keys.clear(); mouse.fill(false); advance(dt);
     if (net.role === 'guest') guestFrame(world, dt);
   };
 } catch { /* no workers here: the match simply waits while the tab is hidden */ }
+let blank = -1; // counts frames while the game is switched off for the speed test
 function loop(now: number) {
   requestAnimationFrame(loop);
+  if (blank >= 0) { blank++; return; }
   const began = performance.now(), ms = now - last; last = now;
   const dt = Math.min(0.1, Math.max(0, ms / 1000));
   perf(ms);
@@ -504,8 +569,10 @@ function loop(now: number) {
   frameDX = dx; frameDY = dy; dx = dy = 0;
   if (pad.active && playing && !shopOpen) padLook(dt);
 
-  if (playing || net.online) advance(dt);
-  if (net.role === 'guest') guestFrame(world, dt);
+  if (stage === 'match') {
+    if (playing || net.online) advance(dt);
+    if (net.role === 'guest' && net.live) guestFrame(world, dt);
+  } else meNow().yaw += dt * 0.07; // a slow look around behind the menu
   checkDiscoveries();
   const s = meNow();
   view.frame(world, playing || net.online ? acc / TICK : 1, dt, settings.fov, eyeHeight(s), frameDX, frameDY, input.lean < 0 && !s.sliding ? -1 : 1, net.nudge);
@@ -570,17 +637,33 @@ function loop(now: number) {
   if (shopOpen) shop.update(world, s, label('shop'));
   workMs += (performance.now() - began - workMs) * 0.05;
 }
-$('speedTest').onclick = () => {
-  const shown = shownRate, out = $('speedOut'), size = $<HTMLCanvasElement>('game');
-  out.textContent = 'Testing for 4 seconds. The screen will freeze…';
-  setTimeout(() => {
-    const run = (detail: boolean) => { view.setDetail(detail); return view.speedTest(world, settings.fov, eyeHeight(meNow()), 1800); };
-    const plain = run(false), rich = run(true);
-    view.setDetail(!!settings.detail);
-    last = performance.now(); times.fill(0);
-    const say = (r: { average: number; slow: number }) => `${Math.round(1000 / r.average)} FPS (${r.average.toFixed(1)} ms, slowest ${r.slow.toFixed(1)} ms)`;
-    out.textContent = `Plain surfaces: ${say(plain)}\nTextured surfaces: ${say(rich)}\nShown on your screen: ${shown} FPS\nTested at ${size.width} × ${size.height}, ${world.map.name}`;
-  }, 60);
+$('speedTest').onclick = async () => {
+  const button = $<HTMLButtonElement>('speedTest'), out = $('speedOut'), size = $<HTMLCanvasElement>('game'), shown = shownRate;
+  const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+  button.disabled = true;
+  // 1. switch the game off and see how often this browser offers a frame at all
+  out.textContent = 'Step 1 of 2: the game is switched off for a moment…';
+  await wait(150);
+  blank = 0; const t0 = performance.now(); await wait(1500);
+  const offered = Math.round(blank / (performance.now() - t0) * 1000); blank = -1; last = performance.now();
+  // 2. draw as fast as possible
+  out.textContent = 'Step 2 of 2: the screen will freeze for about 4 seconds…';
+  await wait(80);
+  const run = (detail: boolean) => { view.setDetail(detail); return view.speedTest(world, settings.fov, eyeHeight(meNow()), 1800); };
+  const plain = run(false), rich = run(true);
+  view.setDetail(!!settings.detail); last = performance.now(); times.fill(0);
+  const fps = (r: { average: number }) => Math.round(1000 / r.average), say = (r: { average: number; slow: number }) => `${fps(r)} FPS (${r.average.toFixed(1)} ms, slowest ${r.slow.toFixed(1)} ms)`;
+  let framed = true; try { framed = window.top !== window; } catch { /* inside another page */ }
+  const where = framed ? 'inside another page or app' : /Electron|Claude/i.test(navigator.userAgent) ? 'inside a desktop app' : 'in a normal browser tab';
+  const battery = await (navigator as any).getBattery?.().catch(() => null);
+  const capped = fps(plain) > offered * 1.25;
+  out.textContent = [
+    capped ? `Verdict: something outside the game is holding you to ${offered} FPS. This computer could draw about ${fps(plain)}.` : `Verdict: no cap found. ${fps(plain)} FPS is what this computer can draw at this size.`,
+    `With the game switched off: ${offered} FPS`, `In the menu or match: ${shown} FPS`,
+    `Plain surfaces: ${say(plain)}`, `Textured surfaces: ${say(rich)}`,
+    `Size ${size.width} × ${size.height} · ${world.map.name} · running ${where}${battery ? ` · ${battery.charging ? 'plugged in' : `on battery, ${Math.round(battery.level * 100)}%`}` : ''}`,
+  ].join('\n');
+  button.disabled = false;
 };
-drawNet();
+drawMenu();
 requestAnimationFrame(loop);

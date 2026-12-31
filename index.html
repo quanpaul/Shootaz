@@ -29,7 +29,13 @@
   #dir i{position:absolute;left:-30px;top:-120px;width:60px;height:9px;border-radius:50%;background:#ff3b30}
   #banner{left:0;right:0;top:30%;text-align:center;font-size:30px;font-weight:800}
   #menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0b0e14cc}
-  #panel{width:min(420px,92vw);max-height:94vh;overflow:auto;padding-right:8px}
+  #panel{width:min(600px,94vw);height:min(600px,96vh);overflow:auto;padding:0 6px;box-sizing:border-box}
+  #top{display:flex;align-items:baseline;gap:14px} #top h1{flex:1}
+  #tabs{display:flex;gap:4px;margin:10px 0 12px;border-bottom:2px solid #343c4a} #tabs button{width:auto;flex:1;margin:0;padding:9px 4px;font-size:14px;background:none;border-radius:6px 6px 0 0;color:#b4bdcb} #tabs button.on{background:#343c4a;color:#fff}
+  #actions{display:flex;gap:8px} #play{flex:2} #quit{flex:1;margin:10px 0;font-size:14px} #play:disabled{background:#343c4a;cursor:default}
+  .tab{display:none;min-height:230px} .tab.on{display:block} .tab p{margin:8px 0}
+  #netRoom h3{margin:12px 0 6px;font-size:14px} #lobbyList div{display:flex;justify-content:space-between;background:#262d3a;border-radius:4px;padding:8px 12px;margin:4px 0;font-size:14px;font-weight:600} #lobbyList span{opacity:.65;font-weight:400}
+  .home .hud:not(#perf){display:none}
   h1{margin:0 0 4px;font-size:44px;letter-spacing:4px;font-style:italic}
   label{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0;font-size:14px}
   label input[type=range]{flex:1} label span{width:42px;text-align:right}
@@ -72,7 +78,7 @@
   .card.new{animation:reveal .7s backwards} @keyframes reveal{0%{filter:brightness(0);transform:scale(.94)}45%{filter:brightness(2.6);transform:scale(1.05)}100%{filter:none;transform:none}}
   @media(prefers-reduced-motion:reduce){.card.new{animation:none}}
   button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,.card:focus{outline:3px solid #fff;outline-offset:1px}
-  #friends{background:#1a202bcc;border-radius:8px;padding:10px 14px;margin:14px 0;font-size:14px} #friends input{background:#222834;color:#fff;border:1px solid #556;border-radius:4px;padding:7px 9px;font-size:14px;min-width:0;user-select:text}
+  #panel input[type=text]{background:#222834;color:#fff;border:1px solid #556;border-radius:4px;padding:7px 9px;font-size:14px;min-width:0;user-select:text}
   #joinRow,#codeRow{display:flex;gap:8px;align-items:center} #joinRow input{flex:1;text-transform:uppercase;letter-spacing:2px} #joinRow button,#codeRow button{width:120px} #roomCode{flex:1;font-size:30px;font-weight:800;letter-spacing:6px;color:#ffd257;user-select:text}
   select:disabled{opacity:.45}
   #speedOut{white-space:pre-line;user-select:text}
@@ -105,44 +111,64 @@
   <div id="guns"></div><h3>Equipment (carry two)</h3><div id="gear"></div>
 </div></div>
 <div id="menu"><div id="panel">
-  <h1>SHOOTAZ</h1><div class="keys">Prototype 11: speed test and textured surfaces</div>
-  <button id="play">CLICK TO PLAY</button>
+  <div id="top"><h1>SHOOTAZ</h1><span class="keys">Prototype 12</span></div>
+  <div id="tabs" role="tablist"><button data-tab="play">Play</button><button data-tab="friends" id="friendsTab">Friends</button><button data-tab="controls">Controls</button><button data-tab="video">Video</button><button data-tab="sound">Sound</button><button data-tab="progress">Progress</button></div>
+  <div id="actions"><button id="play">PLAY</button><button class="alt" id="quit">Leave match</button></div>
+
+  <div class="tab" id="tab-play">
+    <p class="keys" id="matchInfo"></p>
+    <div id="setup">
   <label>Mode <select id="mode"><option value="match">Deathmatch vs bots</option><option value="range">Target range</option></select></label>
   <label>Map <select id="map"><option value="courtyard">Courtyard</option><option value="blockhouse">Blockhouse</option><option value="crown">The Crown</option><option value="lanes">Three Lanes (1v1)</option><option value="high">High Ground (1v1)</option><option value="random">Random each match</option></select></label>
   <label>First to <select id="limit"><option value="0">Auto (1v1: 10, else 20)</option><option value="5">5 kills</option><option value="10">10 kills</option><option value="15">15 kills</option><option value="20">20 kills</option><option value="30">30 kills</option><option value="50">50 kills</option></select></label>
   <label>Bot skill <select id="skill"><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select></label>
   <label>Bots <select id="bots"><option value="0">None</option><option value="1">1 (1v1)</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
-  <div id="friends"><b>Play with friends</b>
+    </div>
+  </div>
+
+  <div class="tab" id="tab-friends">
     <div id="netStart"><label>Your name <input type="text" id="myName" maxlength="14" placeholder="Player" autocomplete="off"></label>
       <button class="alt" id="hostRoom">Host a game</button>
       <div id="joinRow"><input type="text" id="codeIn" maxlength="5" placeholder="Room code" aria-label="Room code" autocomplete="off"><button class="alt" id="joinRoom">Join</button></div></div>
-    <div id="netRoom" style="display:none"><div id="codeRow"><span id="roomCode"></span><button class="alt" id="copyCode">Copy code</button></div><button class="alt" id="leaveRoom">Close the room</button></div>
-    <div class="keys" id="netStatus" aria-live="polite"></div></div>
-  <details open id="help"><summary>Controls</summary>
-  <div class="keys"><b>Keyboard:</b> WASD move · Shift sprint · Space jump · C crouch · R reload · B shop<br><b>Mouse:</b> left fires · right aims</div></details>
-  <details><summary>More controls</summary>
-  <div class="keys"><b>Keyboard:</b> G and F use equipment (hold, let go to throw) · X or mouse wheel switches gun · Q and E lean · crouch while sprinting to slide<br>
-  <b>Controller:</b> LT aim · RT fire · A jump · B crouch or slide · X reload · Y switch gun · LB and RB equipment · click left stick to sprint · while aiming, click a stick to lean · View or D-pad up for the shop. PlayStation buttons match by position.</div></details>
-  <details><summary>Settings</summary>
-  <label>Hitmarker sound <select id="hitFx"></select></label>
+    <div id="netRoom" style="display:none">
+      <div id="codeRow"><span id="roomCode"></span><button class="alt" id="copyCode">Copy code</button></div>
+      <h3>In the lobby</h3><div id="lobbyList"></div>
+      <div id="lobbySetup"></div>
+      <button class="alt" id="leaveRoom">Close the room</button></div>
+    <p class="keys" id="netStatus" aria-live="polite"></p>
+  </div>
+
+  <div class="tab" id="tab-controls">
+    <div class="keys"><b>Move:</b> WASD · Shift sprint · Space jump · C crouch, or slide while sprinting · Q and E lean<br>
+    <b>Fight:</b> left mouse fires · right mouse aims · R reload · X or wheel switches gun · G and F use equipment (hold, let go to throw) · B shop</div>
   <label>Sensitivity <input type="range" id="sens" min="0.2" max="4" step="0.05"><span></span></label>
   <label>ADS sensitivity <input type="range" id="adsSens" min="0.3" max="1.5" step="0.05"><span></span></label>
+    <details><summary>Controller</summary>
   <label>Controller sensitivity <input type="range" id="padSens" min="0.3" max="2.5" step="0.05"><span></span></label>
   <label>Controller aim assist <select id="assist"><option value="1">On</option><option value="0">Off</option></select></label>
   <label>Controller vibration <select id="rumble"><option value="1">On</option><option value="0">Off</option></select></label>
   <label>Controller up/down <select id="invert"><option value="0">Normal</option><option value="1">Inverted</option></select></label>
-  <label>Field of view <input type="range" id="fov" min="80" max="120" step="1"><span></span></label>
+      <div class="keys">LT aim · RT fire · A jump · B crouch or slide · X reload · Y switch gun · LB and RB equipment · click left stick to sprint · while aiming, click a stick to lean · View or D-pad up for the shop. In menus, LB and RB switch tabs. PlayStation buttons match by position.</div></details>
+    <details><summary>Change keys</summary><div id="binds"></div><button class="alt" id="reset">Reset to defaults</button></details>
+  </div>
+
+  <div class="tab" id="tab-video">
   <label>Surfaces <select id="detail"><option value="0">Plain (fastest)</option><option value="1">Textured</option></select></label>
-  <button class="alt" id="speedTest">Speed test: how fast can this computer go?</button><div class="keys" id="speedOut" aria-live="polite"></div>
+  <label>Field of view <input type="range" id="fov" min="80" max="120" step="1"><span></span></label>
   <label>Render scale <input type="range" id="scale" min="0.5" max="1" step="0.05"><span></span></label>
+    <button class="alt" id="full">Toggle fullscreen (stops Ctrl+W closing the tab)</button>
+    <button class="alt" id="speedTest">Speed test: how fast can this computer go?</button><div class="keys" id="speedOut" aria-live="polite"></div>
+  </div>
+
+  <div class="tab" id="tab-sound">
   <label>Volume <input type="range" id="vol" min="0" max="1" step="0.05"><span></span></label>
-  <button class="alt" id="full">Toggle fullscreen (stops Ctrl+W closing the tab)</button>
-  </details>
-  <details><summary>Key bindings</summary><div id="binds"></div><button class="alt" id="reset">Reset to defaults</button></details>
-  <details><summary>Progress</summary>
-    <div class="keys" id="found"></div>
+  <label>Hitmarker sound <select id="hitFx"></select></label>
+  </div>
+
+  <div class="tab" id="tab-progress">
+    <p class="keys" id="found"></p>
     <button class="alt" id="hideAll">Start over as a new player</button>
-  </details>
+  </div>
 </div></div>
 <script type="module" src="/src/main.ts"></script>
 </body>

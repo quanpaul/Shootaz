@@ -1,6 +1,6 @@
 # Shootaz handoff
 
-Written 30 Dec 2026, updated the same day after Prototype 11.
+Written 30 Dec 2026, updated the same day after Prototype 12.
 
 ## The goal
 A browser first-person shooter where movement, aim and gunplay are the main draw. Easy to pick up, fast but not overwhelming, and shared with friends and colleagues by link.
@@ -12,14 +12,15 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 ## Where things stand
 - All work is on branch `prototype-1`. `main` only has the initial commit.
 - The owner plays by opening `docs/index.html` (sent to them as `Shootaz.html`). GitHub Pages was suggested but not confirmed set up.
-- Owner's frame rate: about 165 FPS average on builds 1 and 3; **reported 60 on build 10**. The code has no limit (it draws once per screen refresh), so a screen, power or browser limit is suspected. Build 11 adds a speed test (Settings) that ignores the refresh rate; waiting for the owner's numbers before adding more detail.
-- **Build 6 (shop, guns, equipment, controllers)** got a "very nice" but no detailed notes. Owner playtested build 7 (mystery shop): "looking good". Build 8 (three maps): enjoyed, no favourite map yet, but Normal bots were far too strong and the VX-9 fired too fast; both changed in build 9. **Builds 9 and 10 (multiplayer, duel maps) have not had owner feedback yet.** Build 5 got a brief "I like it so far"; whether the low bloom is too strong is still open.
+- Owner's frame rate: 165 FPS (their screen's rate) on builds 1, 3 and 12. A drop to 60 on builds 10 and 11 was their laptop running on battery, not the game. The Video tab has a speed test that spots this kind of cap. There is room for better graphics; the owner wants characters and models that don't look like walking Legos.
+- **Build 6 (shop, guns, equipment, controllers)** got a "very nice" but no detailed notes. Owner playtested build 7 (mystery shop): "looking good". Build 8 (three maps): enjoyed, no favourite map yet, but Normal bots were far too strong and the VX-9 fired too fast; both changed in build 9. **Builds 9 to 12 (bots, multiplayer, duel maps, menu) have not had detailed feedback yet.** Build 5 got a brief "I like it so far"; whether the low bloom is too strong is still open.
 
 ## What's in the game
 - Sprint, crouch, slide, slide-hop, air strafing, mantle, Q / E lean
 - 100 health + 50 shield, both recover automatically
 - Free-for-all vs 1 to 5 bots (Easy / Normal / Hard), on Courtyard, Blockhouse or The Crown, plus two 1v1 maps, Three Lanes and High Ground (or a random one each match); the original test yard is now only the target range
-- Settings has a speed test and a Surfaces choice: Plain (default) or Textured, one generated picture on the same single map mesh
+- Menu with tabs along the top: Play (or Lobby), Friends, Controls, Video, Sound, Progress. Matches can be left; online, everyone returns to the lobby after a match and the host starts the next one
+- Video tab has a speed test and a Surfaces choice: Plain (default) or Textured, one generated picture on the same single map mesh
 - Match length is a menu setting; automatic is first to 10 for two players, 20 otherwise
 - **Multiplayer:** one player hosts and gets a 5-letter room code, friends open the same file and type it in. Up to 8 players, bots optional, people can join or leave mid-match
 - Shop with 16 guns in four branches plus the free VX-9, and 13 pieces of equipment
