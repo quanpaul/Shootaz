@@ -62,6 +62,7 @@ export function createView(canvas: HTMLCanvasElement) {
     });
     const [x, z, w, d, color] = map.floor;
     geos.push(worldBox(w, 1, d, color).translate(x, -0.5, z));
+    for (const [px, pz, pw, pd, c] of map.paint ?? []) geos.push(worldBox(pw, 0.04, pd, c).translate(px, 0, pz));
     level.geometry.dispose();
     level.geometry = mergeGeometries(geos);
   }

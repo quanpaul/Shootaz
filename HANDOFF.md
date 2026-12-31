@@ -1,6 +1,6 @@
 # Shootaz handoff
 
-Written 30 Dec 2026, updated the same day after Prototype 7.
+Written 30 Dec 2026, updated the same day after Prototype 8.
 
 ## The goal
 A browser first-person shooter where movement, aim and gunplay are the main draw. Easy to pick up, fast but not overwhelming, and shared with friends and colleagues by link.
@@ -13,12 +13,12 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 - All work is on branch `prototype-1`. `main` only has the initial commit.
 - The owner plays by opening `docs/index.html` (sent to them as `Shootaz.html`). GitHub Pages was suggested but not confirmed set up.
 - Owner's frame rate: about 165 FPS average, 6.3 ms worst on build 1; still 165 on build 3.
-- **Build 6 (shop, guns, equipment, controllers)** got a "very nice" but no detailed notes. **Build 7 (mystery shop) has not had owner feedback yet.** Build 5 got a brief "I like it so far"; whether the low bloom is too strong is still open.
+- **Build 6 (shop, guns, equipment, controllers)** got a "very nice" but no detailed notes. Owner playtested build 7 (mystery shop): "looking good". **Build 8 (three maps) has not had owner feedback yet.** Build 5 got a brief "I like it so far"; whether the low bloom is too strong is still open.
 
 ## What's in the game
 - Sprint, crouch, slide, slide-hop, air strafing, mantle, Q / E lean
 - 100 health + 50 shield, both recover automatically
-- Free-for-all vs 3 to 5 bots (Easy / Normal / Hard), first to 20; separate target range where all gear is free
+- Free-for-all vs 3 to 5 bots (Easy / Normal / Hard), first to 20, on Courtyard, Blockhouse or The Crown (or a random one each match); the original test yard is now only the target range
 - Shop with 16 guns in four branches plus the free VX-9, and 13 pieces of equipment
 - Bots buy guns, switch by distance, and throw frag, flash, smoke, molotov and black hole; they also use decoys and plates
 - Xbox and PlayStation controllers: play, menus, shop, vibration, optional aim assist, button names on screen
@@ -53,6 +53,8 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 - **Showpieces are different, not strictly better,** and pay a bonus to whoever kills the carrier, to limit snowballing.
 - **First-time experience is a goal:** keep things simple, uncluttered and intuitive for new players.
 - **Mystery shop:** only the four openers are shown at first; everything else is a blacked-out silhouette whose price shows on hover. Buying an opener in a match reveals its branch for good, and the first one also reveals the basic equipment. The target range only stocks what has been found. A "Show everything" switch at the top right of the shop turns the mystery off. Discoveries are saved in the browser; every match still starts with 0 points and no bought guns.
+- **Maps are built for 1v1s:** short sight lines, staggered doors, no cross-map shots. Walls are taller than anyone can climb (`cap` in `world.ts`) so nobody snipes from the top. Spawns prefer places enemies can't see. Bots head for the busy middle only 25% of the time; more than that turned fights into pile-ups.
+- **Blockhouse replaced Basket Weave:** owner's choice. The finished Basket Weave is in git history at commit `23d0102`. All six drafts are in `design/layouts.js`.
 - **Performance beats looks:** owner is happy to simplify models and graphics for speed.
 - **Sprint-aim slowdown:** keep for now, might go later.
 
@@ -60,7 +62,7 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 1. **Accounts:** tabled by the owner (not ready for Supabase yet). Plan if it comes back: hosting plus an account service, emailed code instead of a password, guest play kept. `src/progress.ts` holds the object to sync.
 2. **Owner playtest of builds 6 and 7.** Ask about prices, favourite and least favourite guns, and controller feel.
 3. **Balance to watch:** in bot-only matches the Overheater gets the most kills per owner and the Kickback Shotgun almost none (bots rarely get that close). Bots are not people, so confirm by playing.
-4. **Three maps:** one more open, one with lots of walls, one wild card. Goal: 1v1 fights, no cross-map beaming, no long runs. Two draft layouts for each are in `design/layouts.js`, waiting for the owner's picks. Tested with bot matches (clean 1v1 kills / kills over 20 m): Courtyard 54 / 4%, Freight 69 / 2%, Blockhouse 59 / 1%, Basket Weave 63 / 0%, Twin Pits 48 / 2%, The Crown 56 / 8%; current map 40 / 65%.
+4. **Map feedback.** Bot matches (clean 1v1 kills / kills over 20 m / seconds from spawn to first fight): Courtyard 49 / 5% / 4.0, Blockhouse 54 / 1% / 4.5, The Crown 52 / 3% / 4.3; old yard 38 / 53% / 2.0. Expect a few points of noise.
 5. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives are in the menu. Do not use ripped game audio.
 6. **Multiplayer:** wanted, not built.
 7. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.
@@ -74,8 +76,8 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 - `src/audio.ts` synthesized sounds, `src/hitsounds.ts` hitmarker and headshot recipes
 - `src/pad.ts` controllers, `src/shop.ts` buy screen, `src/icons.ts` shop pictures, `src/progress.ts` saved discoveries
 - `src/main.ts` input, HUD, menu, game loop
-- `src/world.ts` map boxes, targets, spawns
-- `tests/sim.test.mts` checks every gun, item and shop rule
+- `src/world.ts` the maps: boxes, spawns, colours, targets
+- `tests/sim.test.mts` checks every gun, item, shop rule and map
 - `index.html` is the source page; `docs/index.html` is the built game
 
 `npm install`, `npm run dev`, `npm test`, `npm run build`. Commit the rebuilt `docs/index.html` with source changes.
@@ -83,7 +85,7 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 ## Known gaps
 - Multiplayer needs more than a server: view angles are changed outside the input struct (`look()` and controller aim in `main.ts`, direct yaw/pitch writes in `bots.ts`), so move them into `Input`. It also needs an authoritative server, prediction and lag compensation. WebRTC data channels were the suggested transport.
 - Other players' lean is not drawn (bots don't lean today).
-- Bots stay on ground level, so raised platforms are safe spots.
+- Bots use stairs and drop off edges, but don't jump onto crates.
 - Headless Chrome has no GPU, so frame rate has to come from the owner's machine.
 - Controllers were only tested with simulated ones, never real hardware. Controller buttons can't be remapped yet.
 - Bots don't use the grapple, impulse, swap, knife, wall or bounce pad.

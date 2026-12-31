@@ -5,9 +5,11 @@ export interface GameMap {
   boxes: Box[]; spawns: [number, number][]; targets: TargetSpawn[];
   goals: [number, number][];                       // extra places bots like to head for
   floor: [x: number, z: number, w: number, d: number, color: number]; sky: number;
+  paint?: Paint[];                                 // coloured floor areas, only for looks
   cap: number;                                     // feet can't go higher than this, so nobody perches on a wall
 }
-export type MapId = 'courtyard' | 'weave' | 'crown' | 'range';
+export type Paint = [x: number, z: number, w: number, d: number, color: number];
+export type MapId = 'courtyard' | 'blockhouse' | 'crown' | 'range';
 
 // x, z are the centre; y is the bottom.
 const box = (x: number, z: number, w: number, d: number, h: number, color: number, y = 0): Box =>
@@ -51,19 +53,23 @@ function courtyard(): GameMap {
   };
 }
 
-// ---- Basket Weave: short lanes that keep turning. Each quarter has its own colour, so you always know where you are ----
-function weave(): GameMap {
-  const H = 4.6, boxes: Box[] = [];
-  const quarter = (x: number, z: number) => x === 0 || z === 0 ? 0xd8d3c6 : x < 0 ? (z < 0 ? 0xd96a55 : 0xe3b23c) : z < 0 ? 0x4d8fd1 : 0x55a870;
-  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
-    const x = i * 8, z = j * 8, flat = (i + j) % 2 === 0;
-    boxes.push(box(x, z, flat ? 7.4 : 2.4, flat ? 2.4 : 7.4, H, quarter(x, z)));
-  }
-  const POST = 0x6f7480;
+// ---- Blockhouse: nine rooms with staggered doors. Every room has its own colour, so you always know where you are ----
+function blockhouse(): GameMap {
+  const H = 4.6, T = 0.6, PALE = 0xd6d2c8, WOOD = 0x8a5f3a, L = 7.5; // L: where the room walls run
+  //              left      middle    right
+  const COLORS = [0xc9573f, 0xe0a83a, 0x6fa84f, 0x9a6bc4, 0xf0ece0, 0x3f9d96, 0x4a7fc9, 0xd47aa6, 0xa8794a];
+  const room = (x: number, z: number) => COLORS[(z < -L ? 0 : z > L ? 6 : 3) + (x < -L ? 0 : x > L ? 2 : 1)];
+  const inside = turn4([[3, 0, T, 3.9, H, 0], [-1.7, -15, 5.75, T, H, 0], [15, -13.2, T, 5.75, H, 0], [18, -16.1, 5.3, T, H, 0]])
+    .map(b => ({ ...b, color: room((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2) }));
+  const floors: Paint[] = [];
+  for (const x of [-15, 0, 15]) for (const z of [-15, 0, 15]) floors.push([x, z, 14.4, 14.4, room(x, z)]);
   return {
-    id: 'weave', name: 'Basket Weave', sky: 0xb5d3e6, floor: [0, 0, 42, 42, 0x8b8f96], cap: 3.2,
-    boxes: [...boxes, ...turn4([[20.4, 0, 1.2, 1.2, H, POST], [4, -4, 1.4, 1.4, H, POST], [12, -12, 1.4, 1.4, H, POST], [4, -12, 1.4, 1.4, H, POST]]), ...edge(42, 42, 6, POST)],
-    spawns: spawn4([[20, -20], [12, -20], [4, -20]]), targets: [], goals: spawn4([[12, 4], [4, 4.6]]),
+    id: 'blockhouse', name: 'Blockhouse', sky: 0xb5d3e6, floor: [0, 0, 45, 45, 0x8b8f96], paint: floors, cap: 3.2,
+    boxes: [
+      // one long wall with three doors, repeated on all four sides of the middle room
+      ...turn4([[-21.6, -L, 1.8, T, H, PALE], [-7.5, -L, 19.6, T, H, PALE], [7.75, -L, 4.1, T, H, PALE], [17.85, -L, 9.3, T, H, PALE], [5.2, -19, 1.6, 1.6, 1, WOOD]]),
+      ...inside, ...edge(45, 45, 6, 0x6f7480)],
+    spawns: spawn4([[20.1, -20.1], [-3.4, -20.1]]), targets: [], goals: spawn4([[0, -11], [12, -11]]),
   };
 }
 
@@ -110,5 +116,5 @@ const range = (): GameMap => ({
 ],
 });
 
-export const MAPS: Record<MapId, GameMap> = { courtyard: courtyard(), weave: weave(), crown: crown(), range: range() };
-export const MATCH_MAPS: MapId[] = ['courtyard', 'weave', 'crown'];
+export const MAPS: Record<MapId, GameMap> = { courtyard: courtyard(), blockhouse: blockhouse(), crown: crown(), range: range() };
+export const MATCH_MAPS: MapId[] = ['courtyard', 'blockhouse', 'crown'];
