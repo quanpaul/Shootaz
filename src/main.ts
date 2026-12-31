@@ -1,13 +1,14 @@
-import { BRANCHES, DASH, gearInfo, gunInfo, SIPHON, TICK, VITALS, type GearId, type GunId, type Skill } from './config';
-import { buy, canBuy, clear, createPlayer, createState, emptyInput, eyeHeight, eyePos, gunId, gunOf, height, killLimit, look, needs, priceOf, step, type Ev, type State } from './sim';
+import { ABILITY, BRANCHES, DART, DASH, FIGHT_IDS, gearInfo, gunInfo, MOVE_IDS, OVERDRIVE, PULSE, SIPHON, TICK, VITALS, type FightId, type GearId, type GunId, type Kit, type MoveId, type Skill } from './config';
+import { using, chooseKit, buy, canBuy, clear, createPlayer, createState, emptyInput, eyeHeight, eyePos, gunId, gunOf, height, killLimit, look, needs, priceOf, step, type Ev, type State } from './sim';
 import { createBot, updateBot, type Bot } from './bots';
 import { createView } from './view';
 import { initAudio, setVolume, sfx } from './audio';
 import { HITS } from './hitsounds';
 import { moveFocus, pad, pollPad } from './pad';
 import { DUEL_MAPS, MAPS, MATCH_MAPS, type MapId } from './world';
-import { guestFrame, guestInputs, guestTick, host, hostLobby, hostMatch, hostSend, join, leave, net, requestBuy, roster, sendLook, type Lobby, type Roster } from './net';
+import { guestFrame, guestInputs, guestTick, host, hostLobby, hostMatch, hostSend, join, leave, net, requestBuy, roster, sendKit, sendLook, type Lobby, type Roster } from './net';
 import { createShop } from './shop';
+import { abilityIcon } from './icons';
 import { discover, progress, revealed, setBranches, view as shopView } from './progress';
 
 const LEVELS = ['low', 'medium', 'high'] as const; // the Graphics setting
@@ -18,7 +19,7 @@ let attacker = -1;       // who hurt you last, for the direction marker
 let bots: Bot[] = [];
 const view = createView(canvas);
 
-const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, vol: 0.6, padSens: 1, assist: 1, rumble: 1, invert: 0, showAll: 0, quality: 2, look: 0 };
+const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, vol: 0.6, padSens: 1, assist: 1, rumble: 1, invert: 0, showAll: 0, quality: 2, look: 0, move: 0, fight: 0 };
 Object.assign(settings, { hitFx: 0, soundSet: 0 });
 const choices: Record<string, string> = { mode: 'match', skill: 'normal', bots: '4', map: 'courtyard', limit: '0' };
 try { Object.assign(choices, JSON.parse(localStorage.getItem('shootaz-match') ?? '{}')); } catch { /* storage unavailable */ }
@@ -42,6 +43,7 @@ const save = () => {
     localStorage.setItem('shootaz-binds', JSON.stringify(binds));
   } catch { /* ignore */ }
 };
+const myKit = (): Kit => [MOVE_IDS[settings.move] ?? 'dash', FIGHT_IDS[settings.fight] ?? 'siphon'];
 let me = 0;                    // which player is you: 0, unless you joined someone else's game
 let ownedSeen = 1;
 const meNow = () => world.players[me];
@@ -54,14 +56,14 @@ function newGame() {
   const map = choices.map === 'random' ? pool[Math.floor(Math.random() * pool.length)] : choices.map as MapId;
   world = range ? createState() : createState(n, choices.skill as Skill, map, +choices.limit);
   if (online) world.players[0].name = myName();
-  world.players[0].look = settings.look;
+  world.players[0].look = settings.look; world.players[0].kit = myKit(); world.players[0].next = myKit();
   bots = Array.from({ length: n }, (_, i) => createBot(i + 1));
   setMe(0);
   if (online && stage === 'match') hostMatch(world, { map, skill: choices.skill as Skill, limit: +choices.limit });
 }
 function setMe(id: number) {
   me = id; ownedSeen = 1; attacker = -1; view.setMe(id); view.setMap(world.map);
-  (window as any).__game = { world, step, updateBot, bots, me, net };
+  (window as any).__game = { world, step, updateBot, bots, me, net, view };
 }
 for (const key of Object.keys(choices)) {
   const el = $<HTMLSelectElement>(key);
@@ -86,7 +88,7 @@ hitFx.value = String(settings.hitFx);
 hitFx.onchange = () => { settings.hitFx = +hitFx.value; save(); initAudio(settings.vol); sfx.hit(settings.hitFx); }; // preview
 
 // ---- key bindings ----
-const ACTIONS = { forward: 'Forward', back: 'Back', left: 'Left', right: 'Right', jump: 'Jump / mantle', sprint: 'Sprint', crouch: 'Crouch / slide', reload: 'Reload', leanLeft: 'Lean left (hold)', leanRight: 'Lean right (hold)', shop: 'Shop', gear1: 'Equipment 1', gear2: 'Equipment 2', dash: 'Dash', siphon: 'Siphon', gun1: 'Gun 1', gun2: 'Gun 2' };
+const ACTIONS = { forward: 'Forward', back: 'Back', left: 'Left', right: 'Right', jump: 'Jump / mantle', sprint: 'Sprint', crouch: 'Crouch / slide', reload: 'Reload', leanLeft: 'Lean left (hold)', leanRight: 'Lean right (hold)', shop: 'Shop', gear1: 'Equipment 1', gear2: 'Equipment 2', dash: 'Movement ability', siphon: 'Fight ability', gun1: 'Gun 1', gun2: 'Gun 2' };
 type Action = keyof typeof ACTIONS;
 const DEFAULTS: Record<Action, string[]> = { forward: ['KeyW'], back: ['KeyS'], left: ['KeyA'], right: ['KeyD'], jump: ['Space'], sprint: ['ShiftLeft', 'ShiftRight'], crouch: ['KeyC', 'ControlLeft'], reload: ['KeyR'], leanLeft: ['KeyQ'], leanRight: ['KeyE'], shop: ['KeyB'], gear1: ['KeyG'], gear2: ['KeyT'], dash: ['KeyF'], siphon: ['KeyX'], gun1: ['Digit1', 'Numpad1'], gun2: ['Digit2', 'Numpad2'] };
 const binds = structuredClone(DEFAULTS);
@@ -132,6 +134,29 @@ lookButtons.forEach((b, i) => {
 });
 drawLooks();
 
+// ---- choosing abilities: the same picker sits in the menu and in the shop ----
+const kitButtons: { el: HTMLButtonElement; slot: 0 | 1; i: number }[] = [];
+for (const root of document.querySelectorAll<HTMLElement>('.kit')) ([MOVE_IDS, FIGHT_IDS] as (MoveId | FightId)[][]).forEach((ids, slot) => {
+  const col = document.createElement('div'), head = document.createElement('h3'); head.dataset.slot = String(slot); col.append(head);
+  ids.forEach((id, i) => {
+    const el = document.createElement('button'), text = document.createElement('span'), name = document.createElement('b'), info = document.createElement('small');
+    el.innerHTML = abilityIcon(id); name.textContent = ABILITY[id].name; el.title = ABILITY[id].blurb; info.textContent = ABILITY[id].blurb; text.append(name, info); el.append(text);
+    el.onclick = () => {
+      settings[slot ? 'fight' : 'move'] = i; save(); initAudio(settings.vol); sfx.tick();
+      chooseKit(world, meNow(), myKit()); if (net.role === 'guest') sendKit(myKit());
+      if (stage === 'home') meNow().kit = myKit();
+      drawKit();
+    };
+    col.append(el); kitButtons.push({ el, slot: slot as 0 | 1, i });
+  });
+  root.append(col);
+});
+function drawKit() {
+  for (const b of kitButtons) b.el.setAttribute('aria-pressed', String(b.i === (b.slot ? settings.fight : settings.move)));
+  for (const h of document.querySelectorAll<HTMLElement>('.kit h3')) h.textContent = h.dataset.slot === '1' ? `Fight (${pad.active ? 'D-pad' : keyName(binds.siphon[0] ?? '?')})` : `Movement (${pad.active ? pad.label('r3') : keyName(binds.dash[0] ?? '?')})`;
+  const waiting = stage === 'match' && meNow().kit.join() !== myKit().join();
+  for (const n of document.querySelectorAll<HTMLElement>('.kitNote')) n.textContent = waiting ? 'Your new abilities start after you next respawn.' : stage === 'match' && !world.range ? 'You can switch any time. Changes start when you respawn.' : 'You can also change these whenever you die, from the shop.';
+}
 // ---- playing with friends ----
 const nameBox = $<HTMLInputElement>('myName'), codeBox = $<HTMLInputElement>('codeIn');
 try { nameBox.value = localStorage.getItem('shootaz-name') ?? ''; } catch { /* storage unavailable */ }
@@ -185,7 +210,7 @@ function drawMenu() {
   if (role === 'host') netStatus(people.length ? '' : 'Send this code to a friend. They open this same game file, choose Friends, type the code and press Join.');
   else if (guest) netStatus(inMatch ? 'The match is on.' : lobby ? `Up next: ${describe(lobby)}. The host starts the match.` : '');
   else if (inMatch) netStatus('Leave this match first to play with friends.');
-  showTab(tab);
+  showTab(tab); drawKit();
 }
 let played = false; // has this match been entered yet
 function goHome(to = net.online ? 'friends' : 'play') {
@@ -219,7 +244,7 @@ const netHooks = {
 };
 let wasHost = false;
 $('hostRoom').onclick = () => { initAudio(settings.vol); host(netHooks, () => world); };
-$('joinRoom').onclick = () => { initAudio(settings.vol); if (codeBox.value.trim().length < 5) { netStatus('Type the 5-letter code from your friend.'); codeBox.focus(); return; } join(netHooks, codeBox.value, myName(), settings.look, () => world); };
+$('joinRoom').onclick = () => { initAudio(settings.vol); if (codeBox.value.trim().length < 5) { netStatus('Type the 5-letter code from your friend.'); codeBox.focus(); return; } join(netHooks, codeBox.value, myName(), settings.look, myKit(), () => world); };
 codeBox.onkeydown = e => { if (e.key === 'Enter') $('joinRoom').click(); };
 $('leaveRoom').onclick = () => { leave(); wasHost = false; goHome('friends'); netStatus(''); };
 $('copyCode').onclick = async () => { let ok = true; try { await navigator.clipboard.writeText(net.code); } catch { ok = false; } $('copyCode').textContent = ok ? 'Copied' : net.code; setTimeout(() => { $('copyCode').textContent = 'Copy code'; }, 1500); };
@@ -245,6 +270,7 @@ function setPlaying(v: boolean) {
   else { showShop(false); keys.clear(); mouse.fill(false); drawMenu(); }
 }
 function showShop(v: boolean) {
+  if (v) drawKit();
   shopOpen = v; shop.message = '';
   $('shop').style.display = v ? 'flex' : 'none';
   mouse.fill(false); fireQ = false;
@@ -445,7 +471,7 @@ function readInput() {
   input.ads = !quiet && (mouse[2] || (p && pad.held('lt')));
   input.lean = +held('leanRight') - +held('leanLeft') || (p ? padLean : 0);
   input.swap = queued.has('gun1') ? 1 : queued.has('gun2') ? 2 : swapQ;
-  input.dash = !quiet && queued.has('dash'); input.siphon = !quiet && queued.has('siphon');
+  input.ability1 = !quiet && queued.has('dash'); input.ability2 = !quiet && queued.has('siphon');
   input.gear1 = !quiet && (held('gear1') || queued.has('gear1') || (p && pad.held('lb')));
   input.gear2 = !quiet && (held('gear2') || queued.has('gear2') || (p && pad.held('rb')));
   input.shopping = shopOpen;
@@ -491,14 +517,21 @@ function handleEvent(e: Ev) {
   } else if (e.type === 'kill') {
     if (e.victim >= 0) addKill(e.p, e.victim, e.head, e.with);
     if (mine && e.victim !== me.id) {
-      hitT = 0.25; $('hitm').style.color = '#ff4b3e'; sfx.dashReady();
+      hitT = 0.25; $('hitm').style.color = '#ff4b3e'; if (me.kit[0] === 'dash') sfx.dashReady();
       feed((e.head ? 'HEADSHOT' : 'DOWN') + (e.victim >= 0 ? `  ${world.players[e.victim].name}  +${e.points}` : ''));
     } else if (e.victim === me.id) feed(mine ? 'That one was on you' : `${who.name} took you down`, 2.4);
   } else if (e.type === 'shieldBreak') { if (mine || e.victim === me.id) sfx.shieldBreak(); }
-  else if ((e.type === 'dash' || e.type === 'siphon') && !mine) { if (far([who.x, who.y, who.z]) < 14) sfx[e.type](); }
+  else if (e.type === 'dash' || e.type === 'dart' || e.type === 'double' || e.type === 'walljump' || e.type === 'siphon' || e.type === 'overdrive' || e.type === 'pulse') {
+    const d = far([who.x, who.y, who.z]);
+    if (e.type === 'double') view.trick(who, 'double', [0, 0]);
+    if (e.type === 'walljump') { view.trick(who, 'walljump', e.n); if (mine) rumble(0.5, 0.3, 70); }
+    if (e.type === 'pulse') { view.pulse(who); if (!mine && d < PULSE.range && me.dead <= 0) feed(`Pulsed! ${who.name} can see you`, 1.4); }
+    if (mine || d < (e.type === 'pulse' ? PULSE.range : 14)) sfx[e.type]();
+  }
   else if (mine) {
     if (e.type === 'land') { sfx.land(e.speed); view.land(e.speed); }
-    else if (e.type === 'spawn') { hurtT = 0; padCrouch = padSprint = false; }
+    else if (e.type === 'spawn') { hurtT = 0; drawKit(); padCrouch = padSprint = false; }
+    else if (e.type === 'reload') sfx.reload(using(me, 'overdrive') ? OVERDRIVE.times : 1);
     else if (e.type !== 'win') sfx[e.type]();
   }
 }
@@ -536,13 +569,13 @@ const GUN_IDS = BRANCHES.flatMap(b => b.guns);
 const shownOpacity: Record<string, string> = {};
 function setOpacity(id: string, v: number) { const t = v.toFixed(2); if (shownOpacity[id] !== t) { shownOpacity[id] = t; $<HTMLElement>(id).style.opacity = t; } }
 const abilityWas: Record<string, string> = {};
-function drawAbility(id: 'dash' | 'siphon', left: number, cool: number, active: boolean) {
+function drawAbility(id: 'dash' | 'siphon', name: string, left: number, cool: number, active: boolean, count = true) {
   const key = pad.active ? (id === 'dash' ? pad.label('r3') : 'D-pad') : keyName(binds[id][0] ?? '?');
-  const state = active ? 'on' : left > 0 ? 'wait' : 'ready', fill = Math.round(100 * (1 - left / cool)), was = state + fill + key;
+  const state = active ? 'on' : left > 0 ? 'wait' : 'ready', fill = Math.round(100 * (1 - left / cool)), was = state + fill + key + name;
   if (abilityWas[id] === was) return;
   abilityWas[id] = was;
   const el = $(id + 'Hud'); el.dataset.s = state;
-  el.querySelector('b')!.textContent = key; el.querySelector('i')!.textContent = left > 0 && !active ? String(Math.ceil(left)) : '';
+  el.querySelector('b')!.textContent = key; el.querySelector('span')!.textContent = name; el.querySelector('i')!.textContent = count && left > 0 && !active ? String(Math.ceil(left)) : '';
   el.style.setProperty('--fill', fill + '%');
 }
 const cross = Array.from($('cross').children) as HTMLElement[];
@@ -561,7 +594,7 @@ function advance(dt: number) {
     hitSounds();
     world.events.length = 0;
     if (me.grounded && !me.sliding && me.dead <= 0) {
-      stepDist += Math.hypot(me.x - me.px, me.z - me.pz);
+      stepDist += Math.min(0.09, Math.hypot(me.x - me.px, me.z - me.pz));
       if (stepDist > (me.sprinting ? 2.4 : 2)) { stepDist = 0; sfx.step(); }
     }
     // a finished match starts over once the result has been shown
@@ -606,7 +639,7 @@ function loop(now: number) {
   } else meNow().yaw += dt * 0.07; // a slow look around behind the menu
   checkDiscoveries();
   const s = meNow();
-  if (!playing && tab === 'character') lookButtons.forEach((b, i) => view.preview(b.querySelector('canvas')!, i, i === settings.look, dt));
+  if (!playing && tab === 'loadout') lookButtons.forEach((b, i) => view.preview(b.querySelector('canvas')!, i, i === settings.look, dt));
   view.frame(world, playing || net.online ? acc / TICK : 1, dt, settings.fov, eyeHeight(s), frameDX, frameDY, input.lean < 0 && !s.sliding ? -1 : 1, net.nudge);
 
   hitT -= dt; feedT -= dt;
@@ -637,14 +670,19 @@ function loop(now: number) {
   const board = !world.range
     ? `First to ${killLimit(world)}\n` + world.players.filter(p => !p.gone).sort((a, b) => b.kills - a.kills).map(p => `${called(p)}  ${p.kills} / ${p.deaths}`).join('\n') + (net.role === 'guest' ? `\nPing ${Math.round(net.ping / 5) * 5} ms` : '')
     : `Down: ${s.kills} · Accuracy: ${acc100}%`;
-  const banner = world.winner >= 0 ? (world.winner === s.id ? 'YOU WIN' : `${world.players[world.winner]?.name} WINS`) : s.dead > 0 ? `Respawning in ${Math.ceil(s.dead)}\n${label('shop')} for the shop` : '';
+  const banner = world.winner >= 0 ? (world.winner === s.id ? 'YOU WIN' : `${world.players[world.winner]?.name} WINS`) : s.dead > 0 ? `Respawning in ${Math.ceil(s.dead)}\n${label('shop')} for the shop and abilities` : '';
   // screen overlays
   const e = eyePos(s);
   const inSmoke = world.zones.some(z => z.kind === 'smoke' && z.t < 10.7 && z.t > 0.5 && Math.hypot(e[0] - z.x, e[1] - z.y, e[2] - z.z) < z.r * 0.95);
   setOpacity('smoke', inSmoke ? 0.94 : 0);
   setOpacity('blind', Math.min(1, s.blind * 1.4));
-  setOpacity('siphonFx', s.siphonT > 0 && s.dead <= 0 ? 0.38 + 0.14 * Math.sin(now / 90) : 0);
-  drawAbility('dash', s.dashCd, DASH.cool, false); drawAbility('siphon', s.siphonCd, SIPHON.cool, s.siphonT > 0);
+  const [moving, fighting] = s.kit, glow = { siphon: '#2fe08a', overdrive: '#ff9a2e', pulse: '#ff4b5e' }[fighting];
+  if ($('siphonFx').dataset.c !== glow) { $('siphonFx').dataset.c = glow; $('siphonFx').style.color = glow; }
+  setOpacity('siphonFx', s.fightT > 0 && s.dead <= 0 ? 0.38 + 0.14 * Math.sin(now / 90) : 0);
+  // Double Jump has no timer: it is ready again as soon as you touch the ground or kick a wall
+  if (moving === 'double') drawAbility('dash', 'Double Jump', s.grounded || s.airJump ? 0 : 1, 1, false, false);
+  else drawAbility('dash', ABILITY[moving].name, s.moveCd, moving === 'dart' ? DART.cool : DASH.cool, using(s, 'dart'));
+  drawAbility('siphon', ABILITY[fighting].name, s.fightCd, { siphon: SIPHON, overdrive: OVERDRIVE, pulse: PULSE }[fighting].cool, s.fightT > 0);
   setOpacity('scope', g.scope && s.ads > 0.85 && s.dead <= 0 ? 1 : 0);
   const gauge = g.heat ? s.heat : g.charge ? s.charge / g.charge : 0;
   setOpacity('gauge', gauge > 0 ? 1 : 0);
@@ -697,7 +735,7 @@ $('speedTest').onclick = async () => {
   out.textContent = [
     capped ? `Verdict: something outside the game is holding you to ${offered} FPS. This computer could draw about ${fps(mine)}.` : `Verdict: no cap found. ${fps(mine)} FPS is what this computer can draw at this size.`,
     `With the game switched off: ${offered} FPS`, `In the menu or match: ${shown} FPS`,
-    `With 8 players right in front of you:`, `High: ${say(results.high)}`, `Medium: ${say(results.medium)}`, `Low: ${say(results.low)}`,
+    `With 8 players in view:`, `High: ${say(results.high)}`, `Medium: ${say(results.medium)}`, `Low: ${say(results.low)}`,
     `Size ${size.width} × ${size.height} · ${world.map.name} · running ${where}${battery ? ` · ${battery.charging ? 'plugged in' : `on battery, ${Math.round(battery.level * 100)}%`}` : ''}`,
   ].join('\n');
   button.disabled = false;

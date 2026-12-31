@@ -1,6 +1,6 @@
 // Pure game simulation: no DOM, no rendering. Input goes in, state and events come out.
 // Kept separate so a multiplayer server can run the same code later.
-import { BRANCHES, DASH, ECON, GEAR, gearInfo, gunInfo, LEAN, MATCH, MOVE, NADE, SIPHON, TARGET, TICK, VITALS, YAW_PATTERN, type GearId, type Gun, type GunId, type Skill } from './config';
+import { BRANCHES, DART, DASH, DOUBLE, ECON, GEAR, gearInfo, gunInfo, LEAN, MATCH, MOVE, NADE, OVERDRIVE, PULSE, SIPHON, TARGET, TICK, VITALS, YAW_PATTERN, type FightId, type GearId, type Gun, type GunId, type Kit, type MoveId, type Skill } from './config';
 import { MAPS, type Box, type MapId, type TargetSpawn } from './world';
 
 export type Vec = [number, number, number];
@@ -9,7 +9,7 @@ export interface Input {
   sprint: boolean; crouch: boolean; crouchPressed: boolean; jumpPressed: boolean;
   fire: boolean; ads: boolean; reloadPressed: boolean; lean: number; // -1 left, 1 right
   swap: number;                    // 0 nothing, 1 or 2 picks that gun, 3 switches
-  dash: boolean; siphon: boolean;  // pressed this tick
+  ability1: boolean; ability2: boolean; // moving and fighting ability, pressed this tick
   gear1: boolean; gear2: boolean;  // held down: throwables go on release
   // Only set for players on other computers. They own their aim, so it is sent whole: yaw, pitch, recoil pitch, recoil yaw.
   aim?: [number, number, number, number];
@@ -17,7 +17,7 @@ export interface Input {
   shopping: boolean;               // holds off the respawn while the shop is open
 }
 
-export const emptyInput = (): Input => ({ forward: 0, right: 0, sprint: false, crouch: false, crouchPressed: false, jumpPressed: false, fire: false, ads: false, reloadPressed: false, lean: 0, swap: 0, dash: false, siphon: false, gear1: false, gear2: false, shopping: false });
+export const emptyInput = (): Input => ({ forward: 0, right: 0, sprint: false, crouch: false, crouchPressed: false, jumpPressed: false, fire: false, ads: false, reloadPressed: false, lean: 0, swap: 0, ability1: false, ability2: false, gear1: false, gear2: false, shopping: false });
 
 export interface Target { spawn: TargetSpawn; x: number; y: number; z: number; px: number; hp: number; dead: number; t: number; }
 
@@ -33,8 +33,9 @@ export type Ev = { p: number } & (
   | { type: 'kill'; head: boolean; victim: number; with: Cause; points: number }
   | { type: 'boom'; kind: Boom; at: Vec }
   | { type: 'shieldBreak'; victim: number }
+  | { type: 'walljump'; n: [number, number] } // n points away from the wall
   | { type: 'land'; speed: number } | { type: 'reload'; gun: GunId }
-  | { type: 'jump' | 'dash' | 'siphon' | 'slide' | 'mantle' | 'dry' | 'spawn' | 'win' | 'swap' | 'charge' | 'overheat' | 'pin' | 'throw' | 'grapple' | 'place' | 'bouncepad' | 'plate' | 'pickup' | 'catch' });
+  | { type: 'jump' | 'double' | 'dash' | 'dart' | 'siphon' | 'overdrive' | 'pulse' | 'slide' | 'mantle' | 'dry' | 'spawn' | 'win' | 'swap' | 'charge' | 'overheat' | 'pin' | 'throw' | 'grapple' | 'place' | 'bouncepad' | 'plate' | 'pickup' | 'catch' });
 
 export type ProjKind = 'nail' | 'sticky' | 'disc' | 'frag' | 'flash' | 'smoke' | 'molotov' | 'hole' | 'impulse' | 'swap' | 'knife';
 let nextId = 1;
@@ -62,7 +63,9 @@ export function createPlayer(id: number, name: string, x: number, z: number) {
     reloading: 0, cooldown: 0, ads: 0, shotIndex: 0, sinceShot: 99,
     trigger: false, fireBuf: 0, burstLeft: 0, charge: 0, heat: 0, locked: 0, discOut: false, swapT: 0, adsHeld: false,
     gear: [null, null] as ({ id: GearId; n: number } | null)[], gearHeld: [false, false], cook: -1, cookT: 0,
-    dashT: 0, dashCd: 0, dashX: 0, dashZ: 0, siphonT: 0, siphonCd: 0,
+    kit: ['dash', 'siphon'] as Kit, next: ['dash', 'siphon'] as Kit, // next: takes over at the next respawn
+    moveT: 0, moveCd: 0, dashX: 0, dashZ: 0, fightT: 0, fightCd: 0, // seconds left, and seconds until ready
+    airJump: true, wallT: 0,
     grapple: null as Vec | null, grappleT: 0, plate: false, blind: 0,
     health: VITALS.health, shield: VITALS.shield, sinceHurt: 99, lean: 0,
     dead: 0, lastAttacker: -1,
@@ -74,6 +77,14 @@ export function createPlayer(id: number, name: string, x: number, z: number) {
   };
 }
 export type Player = ReturnType<typeof createPlayer>;
+/** Is this ability running for them right now? */
+export const using = (p: Player, id: MoveId | FightId) => p.kit[0] === id ? p.moveT > 0 : p.kit[1] === id && p.fightT > 0;
+/** Changes abilities: at once if dead or on the range, otherwise at the next respawn. */
+export function chooseKit(w: State, p: Player, kit: Kit) {
+  p.next = [...kit];
+  if ((w.range || p.dead > 0) && p.kit.join() !== kit.join()) { p.kit = [...kit]; p.moveT = p.moveCd = p.fightT = p.fightCd = 0; }
+}
+const BOT_KITS: Kit[] = [['double', 'overdrive'], ['dash', 'siphon'], ['dart', 'pulse'], ['double', 'siphon'], ['dash', 'overdrive']];
 export const gunId = (s: Player): GunId => s.slots[s.cur] ?? 'vx9';
 export const gunOf = (s: Player): Gun => gunInfo(gunId(s));
 
@@ -86,7 +97,7 @@ export function createState(bots = 0, skill: Skill = 'normal', mapId: MapId = bo
   const spot = (i: number) => at[Math.round(i * at.length / (bots + 1)) % at.length];
   const players = [mapId === 'range' ? createPlayer(0, 'You', 0, 20) : createPlayer(0, 'You', ...spot(0))];
   if (mapId === 'range') players[0].yaw = 0;
-  for (let i = 0; i < bots; i++) players.push(createPlayer(i + 1, BOT_NAMES[i], ...spot(i + 1)));
+  for (let i = 0; i < bots; i++) { const b = createPlayer(i + 1, BOT_NAMES[i], ...spot(i + 1)); b.kit = b.next = BOT_KITS[i % BOT_KITS.length]; players.push(b); }
   solids = map.boxes;
   return {
     map, players, skill, range: mapId === 'range' && bots === 0, limit, tick: 0,
@@ -193,15 +204,16 @@ function move(w: State, s: Player, inp: Input, dt: number) {
     }
   }
 
-  if (inp.dash && s.dashCd <= 0) {
-    s.dashT = DASH.time; s.dashCd = DASH.cool;
+  if (inp.ability1 && s.moveCd <= 0 && s.kit[0] === 'dart') { s.moveT = DART.time; s.moveCd = DART.cool; w.events.push({ p: s.id, type: 'dart' }); }
+  if (inp.ability1 && s.moveCd <= 0 && s.kit[0] === 'dash') {
+    s.moveT = DASH.time; s.moveCd = DASH.cool;
     [s.dashX, s.dashZ] = wl > 0 ? [wx, wz] : [-sin, -cos]; // the way you're moving, or straight ahead
     s.sliding = false; s.grapple = null; s.sprintOut = 0;
     if (!inp.crouch && !overlaps(s.x, s.y, s.z, MOVE.standHeight)) s.crouched = false;
     w.events.push({ p: s.id, type: 'dash' });
   }
-  const dashing = s.dashT > 0;
-  s.dashT = Math.max(0, s.dashT - dt);
+  const dashing = using(s, 'dash'), fast = using(s, 'dart') ? DART.times : 1;
+  if (s.kit[0] === 'dash') s.moveT = Math.max(0, s.moveT - dt);
 
   s.slideCd -= dt;
   s.jumpBuf = inp.jumpPressed ? MOVE.jumpBuffer : s.jumpBuf - dt;
@@ -233,10 +245,12 @@ function move(w: State, s: Player, inp: Input, dt: number) {
     s.sliding = false; // momentum is kept: slide-hop
     if (!inp.crouch) s.crouched = false;
     w.events.push({ p: s.id, type: 'jump' });
-  }
+  } else if (s.kit[0] === 'double' && !s.grounded && !s.grapple && (inp.jumpPressed || inp.ability1)) airJump(w, s, wx, wz, wl);
+  if (s.grounded) s.airJump = true;
+  s.wallT = Math.max(0, s.wallT - dt);
 
   if (dashing) {
-    const v = s.dashT > 0 ? DASH.speed : DASH.after;
+    const v = s.moveT > 0 ? DASH.speed : DASH.after;
     s.vx = s.dashX * v; s.vz = s.dashZ * v; s.vy = Math.max(0, s.vy);
   } else if (s.grounded) {
     if (s.sliding) {
@@ -247,17 +261,17 @@ function move(w: State, s: Player, inp: Input, dt: number) {
       s.vx = (dx / l) * ns; s.vz = (dz / l) * ns;
     } else {
       const g = gunOf(s);
-      const max = g.move * (s.crouched ? MOVE.crouch : s.sprinting ? (inp.ads ? MOVE.sprintAds : MOVE.sprint) : inp.ads && !g.noAds ? MOVE.ads : MOVE.walk);
+      const max = fast * g.move * (s.crouched ? MOVE.crouch : s.sprinting ? (inp.ads ? MOVE.sprintAds : MOVE.sprint) : inp.ads && !g.noAds ? MOVE.ads : MOVE.walk);
       const tilt = Math.min(1, wl); // a half-pushed stick walks slower
       const tx = wx * max * tilt, tz = wz * max * tilt;
       const dvx = tx - s.vx, dvz = tz - s.vz, d = Math.hypot(dvx, dvz);
-      const step = (wl > 0 ? MOVE.accel : MOVE.decel) * dt;
+      const step = (wl > 0 ? MOVE.accel : MOVE.decel) * fast * dt;
       if (d <= step) { s.vx = tx; s.vz = tz; } else { s.vx += (dvx / d) * step; s.vz += (dvz / d) * step; }
     }
   } else if (wl > 0) {
     // air strafing: gain a little along the wish direction, and steer without losing speed
     const along = s.vx * wx + s.vz * wz;
-    const add = Math.min(Math.max(0, MOVE.airWishCap - along), MOVE.airAccel * dt);
+    const add = Math.min(Math.max(0, MOVE.airWishCap * fast - along), MOVE.airAccel * dt);
     s.vx += wx * add; s.vz += wz * add;
     const sp = Math.hypot(s.vx, s.vz);
     if (sp > 0.1 && along > 0) {
@@ -268,7 +282,9 @@ function move(w: State, s: Player, inp: Input, dt: number) {
   }
 
   const sp = Math.hypot(s.vx, s.vz);
-  if (sp > MOVE.maxSpeed && !s.grapple && !dashing) { s.vx *= MOVE.maxSpeed / sp; s.vz *= MOVE.maxSpeed / sp; }
+  // Dart lifts the speed limit, and it eases back down afterwards instead of hitting a wall of air
+  const most = MOVE.maxSpeed * (fast > 1 ? 1.7 : 1);
+  if (sp > most && !s.grapple && !dashing) { const v = s.kit[0] === 'dart' ? Math.max(most, sp - 50 * dt) : most; s.vx *= v / sp; s.vz *= v / sp; }
 
   moveHorizontal(s, 0, s.vx * dt);
   moveHorizontal(s, 2, s.vz * dt);
@@ -291,6 +307,27 @@ function move(w: State, s: Player, inp: Input, dt: number) {
   else s.y = ny;
 
   if (!s.grounded && inp.forward > 0 && s.vy < 3) tryMantle(w, s, -sin, -cos);
+}
+
+/** Double Jump: off a wall if one is in reach, otherwise once in open air. Kicking a wall earns the air jump back. */
+function airJump(w: State, s: Player, wx: number, wz: number, wl: number) {
+  const speed = Math.hypot(s.vx, s.vz);
+  let nx = 0, nz = 0;
+  if (s.wallT <= 0) for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (overlaps(s.x - x * DOUBLE.reach, s.y + 0.4, s.z - z * DOUBLE.reach, 0.7)) { nx += x; nz += z; }
+  if (nx || nz) {
+    const l = Math.hypot(nx, nz); nx /= l; nz /= l;
+    // keep the speed along the wall, add the way they are steering, and push off
+    const along = s.vx * -nz + s.vz * nx, steer = wl > 0 ? Math.max(-1, Math.min(1, wx * -nz + wz * nx)) * 3.5 : 0, run = Math.max(-11, Math.min(11, along + steer));
+    s.vx = nx * DOUBLE.off - nz * run; s.vz = nz * DOUBLE.off + nx * run; s.vy = DOUBLE.kick;
+    s.wallT = DOUBLE.gap; s.airJump = true;
+    w.events.push({ p: s.id, type: 'walljump', n: [nx, nz] });
+  } else if (s.airJump) {
+    s.airJump = false; s.vy = DOUBLE.jump;
+    if (wl > 0) { const v = Math.max(speed, DOUBLE.speed); s.vx = wx * v; s.vz = wz * v; } // turns sharply in the air
+    w.events.push({ p: s.id, type: 'double' });
+  } else return;
+  s.jumpBuf = 0; s.sliding = false; s.coyote = 0;
+  if (s.crouched && !overlaps(s.x, s.y, s.z, MOVE.standHeight)) s.crouched = false;
 }
 
 // Ray against an axis-aligned box; returns distance or Infinity.
@@ -340,7 +377,7 @@ function hurt(w: State, by: Player, v: Body, amount: number, head: boolean, caus
     if (v.health <= 0) { v.dead = 1; v.life = 0; }
     return;
   }
-  const drained = by.siphonT > 0 && by !== v && alive(by);
+  const drained = using(by, 'siphon') && by !== v && alive(by);
   w.events.push({ p: by.id, type: 'hurt', victim: v.id, head, shielded: v.shield > 0, decoy: -1, drained });
   if (drained) by.shield = Math.max(by.shield, Math.min(SIPHON.max, by.shield + Math.min(amount, v.health + v.shield) * SIPHON.share));
   v.sinceHurt = 0;
@@ -353,7 +390,7 @@ function hurt(w: State, by: Player, v: Body, amount: number, head: boolean, caus
   v.health = 0; v.dead = VITALS.respawn; v.deaths++; v.points += ECON.death; v.grapple = null; v.cook = -1;
   let points = 0;
   if (by !== v) {
-    by.kills++; by.dashCd = 0;
+    by.kills++; if (by.kit[0] === 'dash') by.moveCd = 0;
     points = ECON.kill + (head ? ECON.head : 0) + (v.slots.some(g => g && gunInfo(g).tier === 3) ? ECON.bounty : 0);
     by.points += points;
   }
@@ -605,11 +642,11 @@ function weapon(w: State, s: Player, inp: Input, dt: number) {
     s.cooldown = Math.min(s.cooldown, 0.3);
     w.events.push({ p: s.id, type: 'swap' });
   }
-  const id = gunId(s), g = gunInfo(id);
-  s.swapT = Math.max(0, s.swapT - dt);
-  s.sprintOut = s.sprinting && s.ads < 0.5 ? g.sprintToFire : Math.max(0, s.sprintOut - dt);
+  const id = gunId(s), g = gunInfo(id), hands = dt * (using(s, 'overdrive') ? OVERDRIVE.times : 1); // hands: time for everything but shooting
+  s.swapT = Math.max(0, s.swapT - hands);
+  s.sprintOut = s.sprinting && s.ads < 0.5 ? g.sprintToFire : Math.max(0, s.sprintOut - hands);
   const adsTarget = inp.ads && !g.noAds && s.reloading <= 0 && s.mantle <= 0 && s.swapT <= 0 && s.cook < 0 ? 1 : 0;
-  s.ads += Math.sign(adsTarget - s.ads) * Math.min(Math.abs(adsTarget - s.ads), dt / g.adsTime);
+  s.ads += Math.sign(adsTarget - s.ads) * Math.min(Math.abs(adsTarget - s.ads), hands / g.adsTime);
   s.cooldown = Math.max(s.cooldown - dt, -dt);
   s.sinceShot += dt;
   if (g.special === 'sticky' && inp.ads && !s.adsHeld) detonate(w, s);
@@ -620,7 +657,7 @@ function weapon(w: State, s: Player, inp: Input, dt: number) {
   else if (s.sinceShot > 0.35 || !g.heat) s.heat = Math.max(0, s.heat - 0.5 * dt);
 
   if (s.reloading > 0) {
-    s.reloading -= dt;
+    s.reloading -= hands;
     if (s.reloading <= 0) s.ammo[s.cur] = g.mag;
   } else if (g.reload && s.swapT <= 0 && ((inp.reloadPressed && s.ammo[s.cur] < g.mag) || (s.ammo[s.cur] === 0 && s.sinceShot > 0.15))) {
     s.reloading = g.reload; s.burstLeft = 0; w.events.push({ p: s.id, type: 'reload', gun: id });
@@ -904,8 +941,12 @@ function vitals(w: State, s: Player, inp: Input, dt: number) {
   const target = s.sliding || s.mantle > 0 ? 0 : inp.lean;
   s.lean += Math.sign(target - s.lean) * Math.min(Math.abs(target - s.lean), dt / LEAN.time);
   s.sinceHurt += dt;
-  s.dashCd = Math.max(0, s.dashCd - dt); s.siphonCd = Math.max(0, s.siphonCd - dt); s.siphonT = Math.max(0, s.siphonT - dt);
-  if (inp.siphon && s.siphonCd <= 0) { s.siphonT = SIPHON.time; s.siphonCd = SIPHON.cool; w.events.push({ p: s.id, type: 'siphon' }); }
+  s.moveCd = Math.max(0, s.moveCd - dt); s.fightCd = Math.max(0, s.fightCd - dt); s.fightT = Math.max(0, s.fightT - dt);
+  if (s.kit[0] === 'dart') s.moveT = Math.max(0, s.moveT - dt);
+  if (inp.ability2 && s.fightCd <= 0) {
+    const id = s.kit[1], a = id === 'siphon' ? SIPHON : id === 'overdrive' ? OVERDRIVE : PULSE;
+    s.fightT = a.time; s.fightCd = a.cool; w.events.push({ p: s.id, type: id });
+  }
   if (s.sinceHurt < VITALS.regenDelay) return;
   if (s.health < VITALS.health) s.health = Math.min(VITALS.health, s.health + VITALS.healthRate * dt);
   else if (s.shield < VITALS.shield) s.shield = Math.min(VITALS.shield, s.shield + VITALS.shieldRate * dt);
@@ -938,7 +979,7 @@ function respawn(w: State, s: Player) {
   const fresh = createPlayer(s.id, s.name, best[0], best[1]);
   const { kills, deaths, shots, hits, points, owned, slots, cur, gear, look } = s;
   const ammo = slots.map(g => g ? gunInfo(g).mag : 0);
-  Object.assign(s, fresh, { kills, deaths, shots, hits, points, owned, slots, cur, gear, ammo, look });
+  Object.assign(s, fresh, { kills, deaths, shots, hits, points, owned, slots, cur, gear, ammo, look, kit: s.next, next: s.next });
   // a dead player's charges don't outlive them, but thrown grenades do
   w.projs = w.projs.filter(p => p.owner !== s.id || (p.kind !== 'sticky' && p.kind !== 'disc'));
   w.events.push({ p: s.id, type: 'spawn' });

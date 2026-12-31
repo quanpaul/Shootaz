@@ -1,7 +1,7 @@
 // Run with: npm test. Checks every gun and piece of equipment in the pure game logic.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addPlayer, buy, clear, createState, emptyInput, killLimit, removePlayer, step, type Player, type State } from '../src/sim.ts';
+import { addPlayer, buy, chooseKit, using, clear, createState, emptyInput, killLimit, removePlayer, step, type Player, type State } from '../src/sim.ts';
 import { createBot, updateBot } from '../src/bots.ts';
 import { DUEL_MAPS, MAPS, MATCH_MAPS } from '../src/world.ts';
 import { ECON, GEAR, GUNS, gunInfo, type GearId, type GunId } from '../src/config.ts';
@@ -160,19 +160,19 @@ test('players on other computers move only when their inputs arrive', () => {
 });
 
 test('dash: a quick burst that stops at walls, and a kill makes it ready again', () => {
-  const a = arena(20); a.inp[0].dash = true; a.inp[0].right = 1; const x = a.me.x; a.run(1 / 120); a.inp[0].dash = false; a.inp[0].right = 0; a.run(0.3);
-  const went = a.me.x - x; assert.ok(went > 3 && went < 6, `went ${went.toFixed(1)} m`); assert.ok(a.me.dashCd > 4);
-  a.inp[0].dash = true; const y = a.me.x; a.run(0.2); assert.ok(Math.abs(a.me.x - y) < 1, 'still cooling down'); a.inp[0].dash = false;
+  const a = arena(20); a.inp[0].ability1 = true; a.inp[0].right = 1; const x = a.me.x; a.run(1 / 120); a.inp[0].ability1 = false; a.inp[0].right = 0; a.run(0.3);
+  const went = a.me.x - x; assert.ok(went > 3 && went < 6, `went ${went.toFixed(1)} m`); assert.ok(a.me.moveCd > 1.5);
+  a.inp[0].ability1 = true; const y = a.me.x; a.run(0.2); assert.ok(Math.abs(a.me.x - y) < 1, 'still cooling down'); a.inp[0].ability1 = false;
   a.put(a.me, 0, 20); a.put(a.foe, 0, 14); a.foe.health = 1; a.foe.shield = 0; a.me.pitch = -0.09; a.me.vx = 0; a.inp[0].fire = true; a.run(0.1);
-  assert.equal(a.foe.deaths, 1); assert.equal(a.me.dashCd, 0);
-  const b = arena(20); b.put(b.me, 28, 0); b.me.yaw = -Math.PI / 2; b.inp[0].dash = true; b.run(0.4); assert.ok(b.me.x < 29, `x ${b.me.x}`);
+  assert.equal(a.foe.deaths, 1); assert.equal(a.me.moveCd, 0);
+  const b = arena(20); b.put(b.me, 28, 0); b.me.yaw = -Math.PI / 2; b.inp[0].ability1 = true; b.run(0.4); assert.ok(b.me.x < 29, `x ${b.me.x}`);
 });
 test('siphon turns damage into shield, and only while it lasts', () => {
   const a = arena(6); a.me.shield = 0; a.me.sinceHurt = 0; a.me.pitch = -0.09; a.foe.health = 1000;
-  a.inp[0].siphon = true; a.run(1 / 120); a.inp[0].siphon = false; a.inp[0].fire = true; a.me.ads = 1; a.inp[0].ads = true; a.run(0.05);
+  a.inp[0].ability2 = true; a.run(1 / 120); a.inp[0].ability2 = false; a.inp[0].fire = true; a.me.ads = 1; a.inp[0].ads = true; a.run(0.05);
   assert.ok(Math.abs(a.me.shield - 20 * 0.35) < 0.01, `shield ${a.me.shield}`);
   a.run(1, () => { a.me.pitch = -0.09 - a.me.recoilPitch; a.me.yaw = -a.me.recoilYaw; }); assert.ok(a.me.shield > 50 && a.me.shield <= 100);
-  a.inp[0].fire = false; a.run(2.5); assert.equal(a.me.siphonT, 0); assert.ok(a.me.siphonCd > 9);
+  a.inp[0].fire = false; a.run(2.5); assert.equal(a.me.fightT, 0); assert.ok(a.me.fightCd > 1);
 });
 
 test('the hit shape is slim, round, and the same whichever way someone faces', () => {
@@ -191,4 +191,39 @@ test('the hit shape is slim, round, and the same whichever way someone faces', (
     assert.equal(hits(0.15, 0.4, yaw, false, look), 'body'); assert.equal(hits(0.28, 0.4, yaw, false, look), 'miss');
   }
   assert.equal(hits(0, 0.95, 0, true), 'head'); assert.equal(hits(0, 1.3, 0, true), 'miss');
+});
+
+test('double jump: higher, turns in the air, once per landing, and only for those who picked it', () => {
+  const peak = (kit: any, again: boolean) => { const a = arena(20); a.me.kit = kit; a.inp[0].jumpPressed = true; let top = 0, jumps = 0; a.run(1.2, i => { a.inp[0].jumpPressed = i === 0 || (again && (i === 30 || i === 45 || i === 60)); top = Math.max(top, a.me.y); }); jumps = a.log.filter(e => e.p === 0 && e.type === 'double').length; return { top, jumps }; };
+  const one = peak(['dash', 'siphon'], true), two = peak(['double', 'siphon'], true);
+  assert.equal(one.jumps, 0); assert.equal(two.jumps, 1); assert.ok(two.top > one.top + 0.9, `${one.top} ${two.top}`);
+  const a = arena(20); a.me.kit = ['double', 'siphon']; a.inp[0].forward = 1; a.run(0.3); a.run(0.4, i => { a.inp[0].jumpPressed = i === 0 || i === 24; if (i === 24) { a.inp[0].forward = -1; } });
+  assert.ok(a.me.vz > 5, `turned round, vz ${a.me.vz}`);
+});
+test('wall jump: kicks away from a wall, can chain, and never gets on top of the outer walls', () => {
+  const a = arena(20); a.me.kit = ['double', 'siphon']; a.put(a.me, 28.5, 0); a.me.yaw = -Math.PI / 2;
+  a.run(0.3, i => { a.inp[0].jumpPressed = i === 0 || i === 20; });
+  const e = a.log.find(q => q.type === 'walljump'); assert.ok(e, 'no wall jump'); assert.ok(e.n[0] < -0.9 && a.me.vx < -5); assert.equal(a.me.airJump, true);
+  for (const id of [...MATCH_MAPS, ...DUEL_MAPS]) {
+    const w = createState(1, 'easy', id), me = w.players[0], other = w.players[1]; me.kit = ['double', 'siphon']; let top = 0;
+    for (let n = 0; n < 9000; n++) { // mash jump while running into everything
+      if (n % 240 === 0) { me.yaw = n * 1.7; } other.dead = 5;
+      step(w, [{ ...emptyInput(), forward: 1, sprint: true, right: n % 500 < 250 ? 1 : -1, jumpPressed: n % 9 === 0 }, emptyInput()]); w.events.length = 0; top = Math.max(top, me.y);
+    }
+    assert.ok(top <= w.map.cap + 1.36 && top < 5.95, `${id} reached ${top}`);
+    const lim = Math.max(w.map.floor[2], w.map.floor[3]) / 2 + 1; assert.ok(Math.abs(me.x) < lim && Math.abs(me.z) < lim, `${id} got out`);
+  }
+});
+test('dart is about 2.5 times as fast and wears off', () => {
+  const a = arena(20); a.me.kit = ['dart', 'siphon']; a.put(a.me, 0, 30); a.inp[0].forward = 1; a.run(0.5); const v = Math.hypot(a.me.vx, a.me.vz);
+  a.inp[0].ability1 = true; a.run(1 / 120); a.inp[0].ability1 = false; a.run(0.5); const f = Math.hypot(a.me.vx, a.me.vz); assert.ok(Math.abs(f / v - 2.5) < 0.05, `${f / v}`);
+  a.put(a.me, 0, 30); a.run(1.5); a.put(a.me, 0, 30); a.run(0.4); assert.ok(Math.hypot(a.me.vx, a.me.vz) < v + 0.1);
+});
+test('overdrive halves reloads, pulse runs its second, and new picks wait for the next life', () => {
+  const time = (on: boolean) => { const a = arena(20); a.me.kit = ['dash', 'overdrive']; a.me.ammo[0] = 1; a.inp[0].ability2 = on; a.inp[0].reloadPressed = true; let t = 0; a.run(3, i => { if (i > 0) { a.inp[0].ability2 = a.inp[0].reloadPressed = false; } if (a.me.ammo[0] < 5) t = i; }); return t; };
+  assert.ok(Math.abs(time(false) / time(true) - 2) < 0.1);
+  const a = arena(20); chooseKit(a.w, a.me, ['dart', 'pulse']); assert.deepEqual(a.me.kit, ['dash', 'siphon']);
+  a.me.dead = 1; chooseKit(a.w, a.me, ['dart', 'pulse']); assert.deepEqual(a.me.kit, ['dart', 'pulse']); a.run(1.1); assert.equal(a.me.dead, 0); assert.deepEqual(a.me.kit, ['dart', 'pulse']);
+  a.inp[0].ability2 = true; a.run(0.1); a.inp[0].ability2 = false; assert.ok(using(a.me, 'pulse') && a.has('pulse')); a.run(1); assert.ok(!using(a.me, 'pulse'));
+  a.me.kit = ['dash', 'siphon']; a.me.next = ['double', 'overdrive']; a.me.dead = 0.1; a.run(0.2); assert.deepEqual(a.me.kit, ['double', 'overdrive']);
 });

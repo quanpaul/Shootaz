@@ -98,7 +98,7 @@ export const sfx = {
   head() { play(headBuf); },
   shieldBreak() { noise(0.45, 0.22, 4500, 'highpass'); tone(0.3, 0.2, 1300, 300, 'sawtooth'); },
   hurt(shielded: boolean) { if (shielded) tone(0.3, 0.07, 900, 600); else { noise(0.35, 0.08, 500); tone(0.3, 0.09, 130, 70); } },
-  reload() { noise(0.25, 0.05, 1800, 'bandpass', 0.15); noise(0.3, 0.06, 1200, 'bandpass', 0.8); noise(0.35, 0.04, 2500, 'bandpass', 1.35); },
+  reload(rate = 1) { noise(0.25, 0.05, 1800, 'bandpass', 0.15 / rate); noise(0.3, 0.06, 1200, 'bandpass', 0.8 / rate); noise(0.35, 0.04, 2500, 'bandpass', 1.35 / rate); },
   boom(kind: Boom, dist: number) {
     const v = Math.min(1, 9 / (dist + 6));
     if (kind === 'frag' || kind === 'sticky') { noise(0.9 * v, 0.55, 900 - Math.min(500, dist * 12)); noise(0.5 * v, 0.08, 3000, 'highpass'); tone(0.9 * v, 0.4, 110, 32, 'triangle'); }
@@ -110,6 +110,11 @@ export const sfx = {
     else { tone(0.4 * v, 0.12, 500, 1500); tone(0.4 * v, 0.14, 1500, 500, 'sine', 0.1); }
   },
   dash() { noise(0.4, 0.2, 1500, 'bandpass'); tone(0.22, 0.16, 520, 140, 'triangle'); },
+  dart() { noise(0.35, 0.7, 900, 'bandpass'); tone(0.24, 0.5, 160, 780, 'sawtooth'); tone(0.12, 0.35, 320, 1500, 'triangle', 0.05); },
+  double() { noise(0.34, 0.16, 1100, 'bandpass'); tone(0.24, 0.17, 260, 620, 'triangle'); },
+  walljump() { noise(0.5, 0.06, 500); tone(0.4, 0.1, 190, 80, 'triangle'); noise(0.25, 0.18, 1600, 'bandpass', 0.03); },
+  overdrive() { tone(0.22, 0.3, 220, 880, 'square'); tone(0.16, 0.35, 440, 1760, 'triangle', 0.06); noise(0.25, 0.08, 3200, 'bandpass'); },
+  pulse() { tone(0.4, 0.5, 980, 240, 'sine'); tone(0.22, 0.6, 490, 120, 'triangle', 0.05); },
   dashReady() { tone(0.16, 0.07, 880, 1320, 'triangle', 0.09); },
   siphon() { tone(0.32, 0.45, 180, 560, 'sawtooth'); tone(0.2, 0.5, 360, 1120, 'sine', 0.04); noise(0.12, 0.4, 2400, 'bandpass'); },
   drain() { tone(0.1, 0.09, 700, 1150, 'sine'); },

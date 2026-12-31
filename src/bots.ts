@@ -1,5 +1,5 @@
 // Bots only produce the same Input a human would, so they obey the same movement and gun rules.
-import { BRANCHES, gunInfo, MOVE, NADE, SKILL, type GearId, type GunId } from './config';
+import { BRANCHES, gunInfo, MOVE, NADE, PULSE, SKILL, type GearId, type GunId } from './config';
 import type { GameMap } from './world';
 import { buy, canBuy, clear, emptyInput, eyeHeight, eyePos, gunOf, height, needs, priceOf, rand, type Input, type Player, type State } from './sim';
 
@@ -100,7 +100,7 @@ export function updateBot(w: State, bot: Bot, dt: number): Input {
   const me = w.players[bot.id], inp = bot.input, k = SKILL[w.skill];
   nav = navFor(w.map);
   inp.forward = inp.right = inp.swap = 0;
-  inp.sprint = inp.crouch = inp.crouchPressed = inp.jumpPressed = inp.fire = inp.ads = inp.reloadPressed = inp.dash = inp.siphon = inp.gear1 = inp.gear2 = false;
+  inp.sprint = inp.crouch = inp.crouchPressed = inp.jumpPressed = inp.fire = inp.ads = inp.reloadPressed = inp.ability1 = inp.ability2 = inp.gear1 = inp.gear2 = false;
   if ((bot.shopT -= dt) <= 0) { bot.shopT = 0.8 + rand(w); shop(w, bot, me); }
   if (me.dead > 0) { bot.target = null; bot.hasGoal = false; bot.path.length = 0; bot.cookFor = 0; return inp; }
   const blind = me.blind > 0.3;
@@ -182,13 +182,15 @@ export function updateBot(w: State, bot: Bot, dt: number): Input {
     if (gun.special === 'sticky') inp.ads = w.projs.some(p => p.kind === 'sticky' && p.owner === me.id && p.stuck && Math.hypot(p.x - t.x, p.z - t.z) < 3);
 
     // abilities: a few times a second, decide whether this is the moment
+    if (me.kit[0] === 'double' && !me.grounded && me.vy < 2.5 && rand(w) < k.wits * 0.12) { inp.jumpPressed = true; inp.right = bot.strafe = -bot.strafe; }
     if ((bot.abilityT -= dt) <= 0) {
       bot.abilityT = 0.25;
       const life = me.health + me.shield, hit = me.sinceHurt < 0.5;
-      if (hit && me.siphonCd <= 0 && life < 115 && dist < 25 && rand(w) < k.wits) inp.siphon = true;
-      if (me.dashCd <= 0 && rand(w) < k.wits * 0.6) {
-        if (hit && life < 100) { inp.dash = true; inp.right = bot.strafe; inp.forward = life < 55 ? -1 : 0; }      // slip out of their aim
-        else if (dist > gun.ideal[1] && dist < gun.ideal[1] + 7) { inp.dash = true; inp.forward = 1; inp.right = 0; } // close the gap
+      if (me.fightCd <= 0 && dist < 25 && rand(w) < k.wits && (me.kit[1] === 'siphon' ? hit && life < 115 : me.kit[1] === 'overdrive' && (me.reloading > 0.5 || hit))) inp.ability2 = true;
+      if (me.kit[0] === 'double') { if (hit && me.grounded && rand(w) < k.wits * 0.5) inp.jumpPressed = true; }
+      else if (me.moveCd <= 0 && rand(w) < k.wits * 0.6) {
+        if (hit && life < 100) { inp.ability1 = true; inp.right = bot.strafe; inp.forward = life < 55 ? -1 : 0; }      // slip out of their aim
+        else if (dist > gun.ideal[1] && dist < gun.ideal[1] + 7) { inp.ability1 = true; inp.forward = 1; inp.right = 0; } // close the gap
       }
     }
     const onTarget = Math.abs(wrap(wantYaw - me.yaw)) < Math.max(0.05, (gun.pellets ? 0.9 : 0.6) / dist) + bot.errYaw * 0.2;
@@ -199,6 +201,12 @@ export function updateBot(w: State, bot: Bot, dt: number): Input {
     }
   } else {
     if (gun.mag && me.ammo[me.cur] < gun.mag * 0.5) inp.reloadPressed = true;
+    // Pulse: used on the move, then they go for whoever it showed
+    if (me.kit[1] === 'pulse' && me.fightCd <= 0 && (!t || bot.lost > 0.6) && rand(w) < k.wits * dt * 0.4) {
+      let near: Player | null = null, d = PULSE.range;
+      for (const p of w.players) { const l = Math.hypot(p.x - me.x, p.z - me.z); if (p !== me && p.dead <= 0 && l < d) { near = p; d = l; } }
+      if (near) { inp.ability2 = true; bot.goalX = bot.lastX = near.x; bot.goalZ = bot.lastZ = near.z; bot.hasGoal = true; bot.repath = 0; }
+    }
     if (gun.special === 'sticky' && t) inp.ads = w.projs.some(p => p.kind === 'sticky' && p.owner === me.id && p.stuck && Math.hypot(p.x - t.x, p.z - t.z) < 3);
     if (t) { bot.goalX = bot.lastX; bot.goalZ = bot.lastZ; bot.hasGoal = true; }
     // being right underneath a raised goal doesn't count as getting there

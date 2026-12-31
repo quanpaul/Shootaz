@@ -87,8 +87,8 @@ function material(kind: Kind, level: Level, u: Uniforms) {
 
 // ---------------------------------------------------------------- moving
 /** What a body is doing. Directions are relative to where the player looks: ahead is forward, right is right. */
-export interface Move { ahead: number; right: number; crouch: number; slide: number; air: number; lean: number; pitch: number; phase: number; time: number; }
-export const still = (): Move => ({ ahead: 0, right: 0, crouch: 0, slide: 0, air: 0, lean: 0, pitch: 0, phase: 0, time: 0 });
+export interface Move { ahead: number; right: number; crouch: number; slide: number; air: number; lean: number; pitch: number; phase: number; time: number; tuck: number; kick: number; kickX: number; kickZ: number; } // tuck: knees up in a double jump. kick: feet planted on a wall that way
+export const still = (): Move => ({ ahead: 0, right: 0, crouch: 0, slide: 0, air: 0, lean: 0, pitch: 0, phase: 0, time: 0, tuck: 0, kick: 0, kickX: 0, kickZ: 0 });
 
 // scratch vectors handed out in a ring, so posing eight people every frame leaves no litter for the browser to clean up
 const ring = Array.from({ length: 256 }, () => new THREE.Vector3()); let ri = 0;
@@ -136,6 +136,18 @@ export class Body {
     if (this.shown) this.shown.visible = false;
     m.visible = true; this.shown = m;
   }
+  private ghost: THREE.SkinnedMesh | null = null;
+  /** Shows the body through walls, strength 0 to 1. Uses the simplest body, since only the outline is seen. */
+  xray(kind: Kind, strength: number) {
+    const geo = ready.get(kind + 'low');
+    if (strength <= 0 || !geo) { if (this.ghost) this.ghost.visible = false; return; }
+    if (!this.ghost) {
+      this.ghost = new THREE.SkinnedMesh(geo, new THREE.MeshBasicMaterial({ color: 0xff3b4e, transparent: true, depthTest: false, depthWrite: false, fog: false }));
+      this.ghost.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.5); this.ghost.renderOrder = 5;
+      this.ghost.bind(this.skeleton, new THREE.Matrix4()); this.root.add(this.ghost);
+    }
+    this.ghost.geometry = geo; this.ghost.visible = true; (this.ghost.material as THREE.MeshBasicMaterial).opacity = 0.6 * strength;
+  }
   private at(b: string) { return this.bones[ID[b]].matrix; }
 
   pose(m: Move, muzzle = -0.5) {
@@ -145,6 +157,7 @@ export class Body {
     // The head always sits where shots at it count: 15 cm under the player's height, and out to the side when leaning.
     const neck = V(out, mix(1.495, 0.79, low) + breathe - bob * 0.3, mix(mix(-0.03 - 0.05 * run * Math.max(0, -fz), -0.13, m.crouch), 0.1, m.slide));
     const hip = V(out * 0.5, mix(mix(0.93 - run * 0.05 + bob, 0.36, m.crouch), 0.26, m.slide), mix(mix(0, 0.17, m.crouch), 0.02, m.slide));
+    hip.x += m.kickX * 0.16 * m.kick; hip.z += m.kickZ * 0.16 * m.kick; hip.y += m.tuck * 0.05;
     const spine = V().subVectors(neck, hip), stretch = spine.length() / 0.57; spine.normalize();
     // hips turn towards a sideways run, the chest keeps facing the target
     const turn = -fx * 0.55 * (fz > 0.3 ? -1 : 1) * run + m.slide * 0.25, twist = -sn * 0.11 * run;
@@ -163,7 +176,9 @@ export class Body {
       if (m.crouch > 0) foot.lerp(V(foot.x, foot.y + (i ? 0.05 : 0), foot.z + (i ? 0.33 : -0.24)), m.crouch * mix(0.55, 1, idle));
       if (m.slide > 0) foot.lerp(i ? V(0.2, 0.11, -0.3) : V(-0.12, 0.13, -0.78), m.slide);
       if (m.air > 0) foot.lerp(i ? V(out * 0.7 + 0.12, hip.y - 0.66, 0.3) : V(out * 0.7 - 0.12, hip.y - 0.55, -0.16), m.air);
-      const kneel = m.crouch * idle * i, pole = V(k * (0.16 + low * 0.25), m.slide * 0.8 - kneel * 0.6, -1), knee = joint(h, foot, TH, SH, pole), toe = face(turn - k * 0.16 * idle);
+      if (m.tuck > 0) foot.lerp(V(k * 0.13, hip.y - (i ? 0.3 : 0.4), i ? 0.12 : -0.14), m.tuck);
+      if (m.kick > 0) foot.lerp(V(hip.x + m.kickX * (i ? 0.72 : 0.6) + k * 0.1 * Math.abs(m.kickZ), hip.y - (i ? 0.16 : 0.46), hip.z + m.kickZ * (i ? 0.72 : 0.6) + k * 0.1 * Math.abs(m.kickX)), m.kick);
+      const kneel = m.crouch * idle * i, pole = V(k * (0.16 + low * 0.25), m.slide * 0.8 - kneel * 0.6 + m.tuck * 0.5 + m.kick * 1.2, -1), knee = joint(h, foot, TH, SH, pole), toe = face(turn - k * 0.16 * idle);
       frame(this.at('thigh' + s), h, knee, toe); frame(this.at('shin' + s), knee, foot, toe);
       const tip = run * (lift * -0.95 + (swing > 0 ? 0 : swing * -0.1)) - m.air * 0.6 - kneel * 0.9 + m.slide * (i ? 0 : 0.7);
       this.at('foot' + s).makeRotationFromEuler(E.set(tip, turn - k * 0.16 * idle, 0)).setPosition(foot);

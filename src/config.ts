@@ -97,9 +97,26 @@ export const ECON = {
   kill: 100, head: 25, death: 10, bounty: 50, // bounty: victim was carrying a showpiece
   calm: 3,                                 // seconds without shooting or being hit before you can buy
 };
-// Abilities everyone has.
-export const DASH = { speed: 35, time: 0.152, after: 9.5, cool: 5 };        // a kill makes it ready again at once
-export const SIPHON = { time: 3, share: 0.35, cool: 14, max: 100 };        // share of damage dealt that comes back as shield, up to max
+// Abilities: everyone picks one for moving and one for fighting, before the match or whenever they die.
+export type MoveId = 'dash' | 'double' | 'dart';
+export type FightId = 'siphon' | 'overdrive' | 'pulse';
+export type Kit = [MoveId, FightId];
+export const MOVE_IDS: MoveId[] = ['dash', 'double', 'dart'], FIGHT_IDS: FightId[] = ['siphon', 'overdrive', 'pulse'];
+export const ABILITY: Record<MoveId | FightId, { name: string; blurb: string }> = {
+  dash: { name: 'Dash', blurb: 'A quick burst any way you move. A kill makes it ready again.' },
+  double: { name: 'Double Jump', blurb: 'Jump again in mid-air, and kick off walls as often as you like.' },
+  dart: { name: 'Dart', blurb: 'Run 2.5 times as fast for 2 seconds.' },
+  siphon: { name: 'Siphon', blurb: 'For 3 seconds, the damage you deal refills your shield.' },
+  overdrive: { name: 'Overdrive', blurb: 'For 4 seconds, reload, switch guns and aim twice as fast.' },
+  pulse: { name: 'Pulse', blurb: 'See nearby enemies through walls for a moment. They hear it.' },
+};
+export const DOUBLE = { jump: 8, speed: 7.5, kick: 7.8, off: 7.5, reach: 0.4, gap: 0.18 }; // kick: height off a wall, off: push away from it, gap: seconds between kicks
+export const DART = { time: 2, times: 2.5, cool: 5 };
+export const OVERDRIVE = { time: 4, times: 2, cool: 7 };
+export const PULSE = { time: 1, range: 28, cool: 5 };
+// Cooldowns count from the button press. The owner wants them short: fights are quick.
+export const DASH = { speed: 35, time: 0.152, after: 9.5, cool: 2 };        // a kill makes it ready again at once
+export const SIPHON = { time: 3, share: 0.35, cool: 6, max: 100 };        // share of damage dealt that comes back as shield, up to max
 export const NADE = {
   throwSpeed: 18, gravity: 18, fuse: 2.4,
   fragDamage: 165, fragRadius: 6.5, stickyRadius: 4.2, impulse: 13, impulseRadius: 6,
@@ -122,7 +139,7 @@ export const MATCH = { killsToWin: 20, duelKills: 10, restart: 7 };
 // error: aim wobble in degrees at 14 m (it grows up close, so distance doesn't make bots deadlier).
 // lag: seconds they trail behind a moving target, which is what makes strafing work against them.
 export const SKILL = {
-  // wits: how often they use Dash and Siphon well
+  // wits: how often they use their abilities well
   easy:   { wits: 0.15, reaction: 0.7,  error: 5,   lag: 0.083, turn: 3.2, strafe: 0.3,  head: 0,    jump: 0,   recoil: 0.3,  burst: 0.35 },
   normal: { wits: 0.45, reaction: 0.45, error: 3.05, lag: 0.072, turn: 5,  strafe: 0.75, head: 0.06, jump: 0.1, recoil: 0.7,  burst: 0.45 },
   hard:   { wits: 0.9, reaction: 0.25, error: 1.45, lag: 0.03, turn: 9,  strafe: 1,    head: 0.25, jump: 0.3, recoil: 0.95, burst: 0.9 },

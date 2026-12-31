@@ -1,5 +1,5 @@
 // Small shop pictures. Guns are the real model seen from the side; blacked out, they become the mystery silhouettes.
-import { GEAR, type GearId, type GunId } from './config';
+import { GEAR, type FightId, type GearId, type GunId, type MoveId } from './config';
 import { gunParts } from './models';
 
 // the dark gun greys are lifted here, or they would vanish on a dark card
@@ -28,4 +28,13 @@ const GEAR_ART: Record<GearId, string> = {
   swap: '<path d="M4 13h20V6l12 10-12 10v-7H4z" fill="#c070ff" transform="translate(0 -4)"/><path d="M36 27H16v-7L4 30l12 10v-7h20z" fill="#8b4fd6" transform="translate(0 -2)"/>',
   pad: '<path d="M4 28h32v7H4z" fill="#4a515c"/><path d="M8 24h24v4H8z" fill="#5ee08a"/><path d="M20 4l9 9h-5v7h-8v-7h-5z" fill="#5ee08a"/>',
 };
+const ABILITY_ART: Record<MoveId | FightId, string> = {
+  dash: '<path d="M22 6l14 14-14 14v-9H12V15h10z" fill="#bfe6ff"/><path d="M2 13h7v4H2zM4 23h5v4H4z" fill="#7fb4d8"/>',
+  double: '<path d="M20 3l11 11h-6v6h-10v-6H9z" fill="#ffe27a"/><path d="M20 20l11 11h-6v6h-10v-6H9z" fill="#d9a93a"/>',
+  dart: '<path d="M4 8l14 12L4 32l5-12z" fill="#d9a93a"/><path d="M18 8l18 12-18 12 5-12z" fill="#ffe27a"/>',
+  siphon: '<path d="M20 3c7 9 11 14 11 21a11 11 0 01-22 0c0-7 4-12 11-21z" fill="#2fe08a"/><path d="M18 17h4v5h5v4h-5v5h-4v-5h-5v-4h5z" fill="#0f5c38"/>',
+  overdrive: '<path d="M23 2L8 23h10l-3 15 17-22H21z" fill="#ffa23a"/>',
+  pulse: '<circle cx="20" cy="20" r="4" fill="#ff5c6c"/><circle cx="20" cy="20" r="10" fill="none" stroke="#ff5c6c" stroke-width="3"/><circle cx="20" cy="20" r="16.5" fill="none" stroke="#b8404c" stroke-width="2.5"/>',
+};
+export const abilityIcon = (id: MoveId | FightId) => `<svg viewBox="0 0 40 40" aria-hidden="true">${ABILITY_ART[id]}</svg>`;
 export const icon = (id: GunId | GearId) => id in GEAR ? `<svg viewBox="0 0 40 40" aria-hidden="true">${GEAR_ART[id as GearId]}</svg>` : gunIcon(id as GunId);

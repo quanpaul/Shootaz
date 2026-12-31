@@ -3,8 +3,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Body, KINDS, loadBody, setReflections, still, type Kind, type Level, type Move } from './characters';
 import type { GameMap } from './world';
-import { eyePos, gunId, gunOf, height, type Boom, type Player, type Seg, type State, type Vec } from './sim';
-import { gunInfo, LEAN, type GunId } from './config';
+import { using, eyePos, gunId, gunOf, height, type Boom, type Player, type Seg, type State, type Vec } from './sim';
+import { gunInfo, LEAN, PULSE, type GunId } from './config';
 import { gunGeometry, hasDot, muzzleZ } from './models';
 
 function gridTexture() {
@@ -133,20 +133,22 @@ export function createView(canvas: HTMLCanvasElement) {
 
   function setQuality(l: Level) {
     level = l; setDetail(QUALITY[l].surfaces); resize();
-    return Promise.all(KINDS.map(k => loadBody(k, l))).then(warm);
+    // High also uses Medium bodies for people further off, and everyone needs the simple ones for Pulse
+    const need: Level[] = l === 'high' ? ['high', 'medium', 'low'] : l === 'medium' ? ['medium', 'low'] : ['low'];
+    return Promise.all(need.flatMap(q => KINDS.map(k => loadBody(k, q)))).then(() => warm(need));
   }
   /** Draws each character once, tiny, so the first one to run round a corner doesn't cause a stutter. */
-  function warm() {
-    const all = KINDS.map(k => { const b = new Body(); b.wear(k, level); b.pose(still()); b.root.scale.setScalar(0.001); b.root.position.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3())); scene.add(b.root); return b; });
+  function warm(levels: Level[]) {
+    const all = levels.flatMap(q => KINDS.map(k => { const b = new Body(); b.wear(k, q); b.xray(k, 0.01); b.pose(still()); b.root.scale.setScalar(0.001); b.root.position.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3())); scene.add(b.root); return b; }));
     renderer.render(scene, camera);
     for (const b of all) scene.remove(b.root);
   }
 
-  interface Actor { body: Body; gun: THREE.Mesh; move: Move; flash: number; id: number; x: number; y: number; z: number; vx: number; vz: number; }
+  interface Actor { body: Body; gun: THREE.Mesh; move: Move; flash: number; id: number; x: number; y: number; z: number; vx: number; vz: number; near: boolean; trick: '' | 'double' | 'walljump'; trickT: number; tx: number; tz: number; seen: number; }
   const makeActor = (into: THREE.Scene): Actor => {
     const body = new Body(), g = new THREE.Mesh(gunGeometry('vx9'), gunMat);
     body.gun = g; body.root.add(g); body.root.rotation.order = 'YXZ'; body.root.visible = false; into.add(body.root);
-    return { body, gun: g, move: still(), flash: 0, id: -1, x: 0, y: 0, z: 0, vx: 0, vz: 0 };
+    return { body, gun: g, move: still(), flash: 0, id: -1, x: 0, y: 0, z: 0, vx: 0, vz: 0, near: true, trick: '', trickT: 0, tx: 0, tz: 0, seen: 0 };
   };
   const toward = (a: number, b: number, k: number) => a + (b - a) * k;
   /** Works out how someone is moving from where they were last frame, so it is the same for bots, friends and your own guests. */
@@ -174,17 +176,53 @@ export function createView(canvas: HTMLCanvasElement) {
     m.lean = e ? (e[0] - p.x) * Math.cos(p.yaw) - (e[2] - p.z) * Math.sin(p.yaw) : 0;
     root.visible = p.dead <= 0 || p.dead > 1.4;
     if (!root.visible) return;
-    root.rotation.set(p.dead > 0 ? Math.min(1.5, (2.5 - p.dead) * 6) : 0, p.yaw, 0);
+    root.rotation.set(p.dead > 0 ? Math.min(1.5, (2.5 - p.dead) * 6) : 0, p.yaw + tricks(a, p.yaw, air, dt), 0);
     if (p.dead > 0) root.position.y += 0.12;
     const id = gunId(p); a.gun.geometry = gunGeometry(id);
-    a.body.wear(KINDS[p.look] ?? 'human', level); a.body.setTeam(TEAMS[team % TEAMS.length]);
+    const kind = KINDS[p.look] ?? 'human', far = root.position.distanceTo(camera.position) * camera.fov / 70; // zooming in counts as getting closer
+    a.near = far < (a.near ? DETAIL_RANGE + 1 : DETAIL_RANGE - 1);
+    a.body.wear(kind, level === 'high' && !a.near ? 'medium' : level); a.body.setTeam(TEAMS[team % TEAMS.length]);
+    // Pulse: hold while it runs, then fade
+    const dist = Math.hypot(p.x - eyesAt[0], p.z - eyesAt[1]);
+    a.seen = pulsing && dist < PULSE.range && p.dead <= 0 && team !== me ? 1 : Math.max(0, a.seen - dt * 2.5);
+    a.body.xray(kind, a.seen);
     a.flash -= dt; if (a.flash <= 0) a.body.flash(hurtFlash, 0);
     a.body.pose(m, muzzleZ(id));
     if (p.dead <= 0 && !air) shadow(root.position.x + m.lean * 0.4 * Math.cos(p.yaw), root.position.y, root.position.z - m.lean * 0.4 * Math.sin(p.yaw), 0.52);
   }
+  /** Double jump: knees up and a full spin, with the head staying put so aiming at it stays fair. Wall jump: both feet on the wall, then away. */
+  function tricks(a: Actor, yaw: number, air: boolean, dt: number) {
+    const m = a.move; a.trickT += dt; m.tuck = m.kick = 0;
+    if (!a.trick) return 0;
+    const time = a.trick === 'double' ? 0.42 : 0.38, k = a.trickT / time;
+    if (k >= 1 || (!air && k > 0.3)) { a.trick = ''; return 0; }
+    if (a.trick === 'double') { m.tuck = Math.sin(Math.PI * Math.min(1, k * 1.15)) ** 0.6 || 0; return -a.tx * Math.PI * 2 * (1 - (1 - k) ** 2); }
+    m.kick = k < 0.25 ? 1 : (1 - (k - 0.25) / 0.75) ** 2; m.tuck = Math.max(0, Math.sin(Math.PI * (k - 0.25) / 0.75)) * 0.7;
+    const sin = Math.sin(yaw), cos = Math.cos(yaw), wx = -a.tx, wz = -a.tz; // from the world into the way they face
+    m.kickX = wx * cos - wz * sin; m.kickZ = wx * sin + wz * cos;
+    return 0;
+  }
+  let camKick = 0, camKickTo = 0, spinSide = 1;
+  /** Someone jumped in mid-air or off a wall. n points away from the wall. */
+  function trick(p: Player, kind: 'double' | 'walljump', n: number[]) {
+    const s = Math.sin(p.yaw), c = Math.cos(p.yaw), feet = p.y + (kind === 'double' ? 0.05 : 0.7);
+    if (p.id === me) camKickTo = kind === 'walljump' ? -(n[0] * c - n[1] * s) * 0.17 : 0; // tip away from the wall
+    else { const a = last.get(p.id); if (a) { a.trick = kind; a.trickT = 0; spinSide = -spinSide; a.tx = kind === 'double' ? spinSide : n[0]; a.tz = n[1]; } }
+    for (let i = 0; i < 10; i++) { // a ring of dust under the feet, or a puff off the wall
+      const q = dust[di++ % dust.length], r = i * 0.628;
+      q.x = p.x - n[0] * 0.4; q.y = feet; q.z = p.z - n[1] * 0.4; q.life = 0.32;
+      if (kind === 'double') { q.vx = Math.cos(r) * 4.5; q.vy = -0.6; q.vz = Math.sin(r) * 4.5; }
+      else { const u = Math.cos(r) * 3; q.vx = n[0] * 1.4 - n[1] * u; q.vy = Math.sin(r) * 3; q.vz = n[1] * 1.4 + n[0] * u; }
+    }
+  }
+  /** Pulse: a ring sweeping out along the ground from whoever used it. */
+  function pulse(p: Player) { const r = rings[ri++ % rings.length]; r.x = p.x; r.y = p.y + 0.15; r.z = p.z; r.life = 0.55; }
+  const DETAIL_RANGE = 11; // metres: past this, High uses the Medium bodies, which look the same from there
+  let pulsing = false, eyesAt = [0, 0];
   let showGun = true;
   let me = 0; // whose eyes we look through
   function syncPlayers(s: State, alpha: number, dt: number) {
+    const eyes = s.players[me]; pulsing = using(eyes, 'pulse') && eyes.dead <= 0; eyesAt = [eyes.x, eyes.z];
     const here = [...s.players.filter(p => p.id !== me && !p.gone), ...s.decoys];
     // everyone keeps the same body from frame to frame, or their stride would jump
     for (const [id, a] of last) if (!here.some(p => p.id === id)) { a.body.root.visible = false; last.delete(id); }
@@ -192,18 +230,18 @@ export function createView(canvas: HTMLCanvasElement) {
       let a = last.get(p.id);
       if (!a) {
         const used = [...last.values()]; a = actors.find(q => !used.includes(q)); if (!a) actors.push(a = makeActor(scene));
-        a.id = p.id; a.x = p.x; a.y = p.y; a.z = p.z; a.vx = a.vz = 0; a.flash = 0; a.body.flash(hurtFlash, 0); last.set(p.id, a);
+        a.id = p.id; a.x = p.x; a.y = p.y; a.z = p.z; a.vx = a.vz = 0; a.flash = a.seen = 0; a.trick = ''; a.body.flash(hurtFlash, 0); last.set(p.id, a);
       }
       syncActor(a, p, p.decoyOf >= 0 ? p.decoyOf : p.id, alpha, dt);
     }
   }
-  /** Speed test only: eight runners right in front of the camera. */
+  /** Speed test only: eight runners in view, three close and five spread behind them, like a very busy fight. */
   function syncCrowd(dt: number) {
     last.clear();
     const sin = Math.sin(camera.rotation.y), cos = Math.cos(camera.rotation.y);
     actors.forEach((a, i) => {
-      const x = (i % 4 - 1.5) * 1.3, z = i < 4 ? 3.2 : 5; a.body.root.visible = i < 8; if (i > 7) return;
-      a.body.wear(KINDS[i % 3], level); a.body.setTeam(TEAMS[i]); a.body.flash(hurtFlash, 0); a.move = { ...still(), ahead: 6, phase: a.move.phase + 0.1 + dt };
+      const near = i < 3, x = near ? (i - 1) * 2.4 : (i - 5) * 3.2, z = near ? 5 : 14; a.body.root.visible = i < 8; if (i > 7) return;
+      a.body.wear(KINDS[i % 3], level === 'high' && !near ? 'medium' : level); a.body.xray('human', 0); a.body.setTeam(TEAMS[i]); a.body.flash(hurtFlash, 0); a.move = { ...still(), ahead: 6, phase: a.move.phase + 0.1 + dt };
       a.body.root.position.set(camera.position.x - sin * z + cos * x, camera.position.y - 1.65, camera.position.z - cos * z - sin * x); a.body.root.rotation.set(0, camera.rotation.y + Math.PI, 0);
       a.body.pose(a.move); shadow(a.body.root.position.x, a.body.root.position.y, a.body.root.position.z, 0.52);
     });
@@ -266,7 +304,7 @@ export function createView(canvas: HTMLCanvasElement) {
   vmScene.add(gun);
 
   // Every projectile, spark, tracer and flame is an instance of one box or one ball: two draw calls in total.
-  const BOXES_MAX = 260, BALLS_MAX = 90;
+  const BOXES_MAX = 420, BALLS_MAX = 90;
   const fxBox = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), BOXES_MAX);
   const fxBall = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ flatShading: true }), BALLS_MAX);
   const wallMat = lambert(0x3fa7c9), wallGeo = new THREE.BoxGeometry(1, 1, 1), walls: THREE.Mesh[] = [];
@@ -283,7 +321,8 @@ export function createView(canvas: HTMLCanvasElement) {
   const tracers = Array.from({ length: 64 }, () => ({ a: [0, 0, 0], b: [0, 0, 0], life: 0, max: 1, width: 0, color: 0 }));
   const sparks = Array.from({ length: 48 }, () => ({ x: 0, y: 0, z: 0, life: 0, color: 0 }));
   const booms = Array.from({ length: 10 }, () => ({ x: 0, y: 0, z: 0, life: 0, max: 1, r: 0, color: 0 }));
-  const ghosts = Array.from({ length: 24 }, () => ({ x: 0, y: 0, z: 0, life: 0 })); let gi = 0;
+  const ghosts = Array.from({ length: 24 }, () => ({ x: 0, y: 0, z: 0, life: 0, color: 0 })); let gi = 0;
+  const dust = Array.from({ length: 60 }, () => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0 })), rings = Array.from({ length: 4 }, () => ({ x: 0, y: 0, z: 0, life: 0 })); let di = 0, ri = 0, trailT = 0;
   let ti = 0, si = 0, bi = 0, flashT = 0, kick = 0, clock = 0;
   const muzzle = new THREE.Vector3();
   const LOOK: Partial<Record<GunId, [number, number, number]>> = { // colour, width, seconds on screen
@@ -369,19 +408,29 @@ export function createView(canvas: HTMLCanvasElement) {
       }
     }
     for (; nWalls < walls.length; nWalls++) walls[nWalls].visible = false;
+    trailT += dt; const trail = trailT > 0.014; if (trail) trailT = 0;
     for (const p of [...w.players, ...w.decoys]) {
       if (p.dead > 0 || p.gone) continue;
       const mine = p.id === me;
-      if (p.siphonT > 0 && !mine) for (let i = 0; i < 9; i++) { // sparks circling anyone who is siphoning
+      const drive = using(p, 'overdrive');
+      if ((drive || using(p, 'siphon')) && !mine) for (let i = 0; i < 9; i++) { // sparks circling anyone who is siphoning (green) or in overdrive (orange)
         const a = clock * 7 + i * 0.7, h = (i / 9 + clock * 0.9) % 1;
-        spin(a, a, 0); put(fxBox, p.x + Math.cos(a) * 0.55, p.y + 0.1 + h * 1.7, p.z + Math.sin(a) * 0.55, 0.09, 0.09, 0.09, 0x4dffa0);
+        spin(a, a, 0); put(fxBox, p.x + Math.cos(a) * 0.55, p.y + 0.1 + h * 1.7, p.z + Math.sin(a) * 0.55, 0.09, 0.09, 0.09, drive ? 0xffa23a : 0x4dffa0);
       }
-      if (p.dashT > 0 && !mine) for (let i = 1; i < 5; i++) { // a short trail behind a dash
-        const g = ghosts[gi++ % ghosts.length]; g.x = p.x; g.y = p.y + i * 0.36; g.z = p.z; g.life = 0.22; break;
+      const dart = using(p, 'dart');
+      if (trail && (dart || using(p, 'dash')) && !mine) { // a short trail behind a dash or a dart
+        const g = ghosts[gi++ % ghosts.length]; g.x = p.x; g.y = p.y + 0.36; g.z = p.z; g.life = 0.22; g.color = dart ? 0xffe27a : 0xbfe6ff;
       }
     }
     upright();
-    for (const g of ghosts) if (g.life > 0) { const k = g.life / 0.22; put(fxBox, g.x, 0.9 + g.y - 0.36, g.z, 0.5 * k, 1.3 * k, 0.4 * k, 0xbfe6ff); g.life -= dt; }
+    for (const g of ghosts) if (g.life > 0) { const k = g.life / 0.22; put(fxBox, g.x, 0.9 + g.y - 0.36, g.z, 0.5 * k, 1.3 * k, 0.4 * k, g.color); g.life -= dt; }
+    for (const q of dust) if (q.life > 0) { const k = 0.075 * q.life / 0.32 + 0.015; q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt; put(fxBox, q.x, q.y, q.z, k, k, k, 0xe9e2d2); q.life -= dt; }
+    for (const r of rings) if (r.life > 0) {
+      const k = 1 - r.life / 0.55, out = 1 + k * PULSE.range * 0.9, wide = out * 0.2;
+      for (let i = 0; i < 32; i++) { const a = i * Math.PI / 16; spin(0, -a, 0); put(fxBox, r.x + Math.cos(a) * out, r.y, r.z + Math.sin(a) * out, 0.1, 0.12 * (1 - k) + 0.02, wide, 0xff5c6c); }
+      r.life -= dt;
+    }
+    upright();
     for (const p of w.players) if (p.grapple) line([p.x, p.y + 1.1, p.z], p.grapple, 0.03, 0x2b2f36);
     for (const f of [fxBox, fxBall]) {
       f.visible = f.count > 0;
@@ -410,13 +459,15 @@ export function createView(canvas: HTMLCanvasElement) {
     if (s.grounded && s.mantle <= 0 && Math.abs(rise) > 0.05 && Math.abs(rise) < 0.7) stairs -= rise;
     stairs = Math.max(-0.7, Math.min(0.7, stairs * Math.exp(-13 * dt)));
     roll += ((s.sliding ? 0.045 : 0) - roll) * ease(10);
-    fovKick += ((s.dashT > 0 ? 16 : s.sliding ? 7 : s.sprinting ? 4 : 0) - fovKick) * ease(s.dashT > 0 ? 22 : 9);
-    if (s.grounded && !s.sliding && speed > 1) bobT += dt * speed * 1.5;
+    camKick += (camKickTo - camKick) * ease(camKickTo ? 26 : 7); if (Math.abs(camKickTo - camKick) < 0.02) camKickTo = 0;
+    const dart = using(s, 'dart') && speed > 9;
+    fovKick += ((dart ? 13 : using(s, 'dash') ? 16 : s.sliding ? 7 : s.sprinting ? 4 : 0) - fovKick) * ease(using(s, 'dash') ? 22 : 9);
+    if (s.grounded && !s.sliding && speed > 1) bobT += dt * Math.min(speed, 11) * 1.5;
     const bobAmt = s.grounded && !s.sliding ? Math.min(1, speed / 7) * (1 - s.ads * 0.9) : 0;
 
     const e = eyePos(s);
     camera.position.set(s.px + (s.x - s.px) * alpha + e[0] - s.x + nudge[0], s.py + (s.y - s.py) * alpha + eye - landDip + stairs + nudge[1], s.pz + (s.z - s.pz) * alpha + e[2] - s.z + nudge[2]);
-    camera.rotation.set(s.pitch + s.recoilPitch, s.yaw + s.recoilYaw, roll - s.lean * LEAN.roll + (s.dead > 0 ? 0.35 : 0));
+    camera.rotation.set(s.pitch + s.recoilPitch, s.yaw + s.recoilYaw, roll + camKick - s.lean * LEAN.roll + (s.dead > 0 ? 0.35 : 0));
     const g = gunOf(s), id = gunId(s);
     const zoom = 1 - g.zoom * s.ads;
     const h = (hfov + fovKick * (1 - s.ads)) * Math.PI / 180;
@@ -440,7 +491,7 @@ export function createView(canvas: HTMLCanvasElement) {
       -0.15 * (1 - a) - 0.054 * a + Math.abs(Math.sin(bobT)) * 0.012 * bobAmt + swayY * (1 - a * 0.8) - reload * 0.13 - l * 0.05 - landDip * 0.15 + (s.charge ? Math.random() * 0.004 : 0),
       -0.44 - 0.04 * a + kick * 0.05,
     );
-    gun.rotation.set(kick * 0.06 * (1 - a * 0.7) - reload * 0.5 - l * 0.25, l * 0.7 * side + swayX * 0.5, reload * 0.6 + (s.sliding ? 0.2 * (1 - a) : 0));
+    gun.rotation.set(kick * 0.06 * (1 - a * 0.7) - reload * 0.5 - l * 0.25, l * 0.7 * side + swayX * 0.5, reload * 0.6 + camKick * 1.6 + (s.sliding ? 0.2 * (1 - a) : 0));
     flashT -= dt; flash.visible = flashT > 0; flash.scale.setScalar(1 - a * 0.5);
 
     effects(w, alpha, dt);
@@ -488,5 +539,5 @@ export function createView(canvas: HTMLCanvasElement) {
     return { average: each.reduce((a, b) => a + b, 0) / each.length, slow: each[Math.floor(each.length * 0.99)] };
   }
 
-  return { strand, showGun: (v: boolean) => { showGun = v; }, setMap, setQuality, preview, speedTest, gpu: () => gpuMs, setMe: (id: number) => { me = id; }, frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
+  return { strand, trick, pulse, showGun: (v: boolean) => { showGun = v; }, setMap, setQuality, preview, speedTest, gpu: () => gpuMs, setMe: (id: number) => { me = id; }, frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
 }

@@ -1,6 +1,6 @@
 # Shootaz handoff
 
-Written 30 Dec 2026, updated the same day after Prototype 14 (written 31 Dec).
+Written 30 Dec 2026, updated the same day after Prototype 15 (written 31 Dec).
 
 ## The goal
 A browser first-person shooter where movement, aim and gunplay are the main draw. Easy to pick up, fast but not overwhelming, and shared with friends and colleagues by link.
@@ -21,11 +21,14 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 ## What's in the game
 - Sprint, crouch, slide, slide-hop, air strafing, mantle, Q / E lean
 - 100 health + 50 shield, both recover automatically
-- Two abilities for everyone: **Dash** (F, 35 m/s, about 6 m from standing, 5 s cooldown, a kill refunds it; owner asked for at least 50% faster and 25% further than the first version, build 14.1) and **Siphon** (X, 3 s, 35% of damage dealt comes back as shield, up to 100). They stretched even bot duels by about 40% (1.3 to 1.75 s average)
+- **Abilities, one of three per slot,** picked on the Loadout tab or in the shop. Picks made mid-life start at the next respawn (owner's choice); on the range they swap at once. Owner wants short cooldowns because fights are quick; they count from the button press:
+  - Movement (F): **Dash** 35 m/s, about 6 m from standing, 2 s, a kill refunds it. **Double Jump** one air jump that can turn sharply, plus unlimited wall jumps that give the air jump back; no cooldown; Space or F. **Dart** 2.5 times the speed for 2 s (sprint reaches 21.9 m/s), 5 s
+  - Fight (X): **Siphon** 3 s, 35% of damage dealt comes back as shield up to 100, 6 s. **Overdrive** 4 s of double-speed reloads, swaps and aiming, 7 s. **Pulse** shows enemies within 28 m through walls for 1 s, and warns them, 5 s
+  - Bots carry fixed mixes (`BOT_KITS`) and use all of them
 - Free-for-all vs 1 to 5 bots (Easy / Normal / Hard), on Courtyard, Blockhouse or The Crown, plus two 1v1 maps, Three Lanes and High Ground (or a random one each match); the original test yard is now only the target range
-- Menu with tabs along the top: Play (or Lobby), Friends, Controls, Video, Sound, Progress. Matches can be left; online, everyone returns to the lobby after a match and the host starts the next one
-- **Three playable characters:** human, robot, alien, picked on the Character tab (live previews) and shown to friends online. Bots wear a mix; target-range dummies are red robots
-- **One Graphics setting:** High (default, owner's request), Medium, Low. It switches characters, surfaces, ground shadows and sharpness together (`QUALITY` in `view.ts`). The speed test draws 8 characters at each setting
+- Menu with tabs along the top: Play (or Lobby), Loadout, Friends, Controls, Video, Sound, Progress. Matches can be left; online, everyone returns to the lobby after a match and the host starts the next one
+- **Three playable characters:** human, robot, alien, picked on the Loadout tab (live previews) and shown to friends online. Bots wear a mix; target-range dummies are red robots
+- **One Graphics setting:** High (default, owner's request), Medium, Low. It switches characters, surfaces, ground shadows and sharpness together (`QUALITY` in `view.ts`). High uses the Medium bodies past about 11 m (`DETAIL_RANGE`), closer when zoomed in. The speed test draws 8 characters at each setting, 3 close and 5 further back
 - Match length is a menu setting; automatic is first to 10 for two players, 20 otherwise
 - **Multiplayer:** one player hosts and gets a 5-letter room code, friends open the same file and type it in. Up to 8 players, bots optional, people can join or leave mid-match
 - Shop with 16 guns in four branches plus the free VX-9, and 13 pieces of equipment
@@ -83,11 +86,11 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 4. **Map feedback.** Bot matches (clean 1v1 kills / kills over 20 m / seconds from spawn to first fight): Courtyard 49 / 5% / 4.0, Blockhouse 54 / 1% / 4.5, The Crown 52 / 3% / 4.3; old yard 38 / 53% / 2.0. Expect a few points of noise.
 5. **Multiplayer over the real internet is untested.** It was only tested between browsers on one machine with fake lag. First thing to ask the owner.
 6. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives are in the menu. Do not use ripped game audio.
-7. **Characters, next:** win back the High dips (likely fix: Medium bodies for people further away) and make the speed test closer to a real match. Then first-person hands and better guns, then map lighting and props. Reloads and gun kick don't show on other players yet.
+7. **Next:** ask whether High now holds 165 FPS in matches. Then first-person hands and better guns, then map lighting and props. Reloads and gun kick don't show on other players yet.
 8. **Multiplayer, later:** a relay (TURN) server for people whose networks block direct connections, a web link instead of sending the file, and a dedicated server if hosts' advantage or cheating ever matters.
 9. **Sound and art libraries:** owner planned to supply these. Suggested: Sonniss GDC bundles, Freesound (CC0), Kenney, Quaternius, Mixamo.
 
-10. **Ability loadout:** owner is thinking about letting players choose their abilities before a match from a fixed pool. Pool not picked yet; Dash and Siphon are the first two.
+10. **Ability balance to watch:** Dart may be too fast and Dash at 2 s may make escapes too easy. Ideas not built: Rewind, Slam, Phase, Parry, Last Stand.
 
 ## Code map
 - `src/config.ts` tuning numbers, gun and equipment tables, prices
@@ -114,6 +117,7 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 - Bots don't use the grapple, impulse, swap, knife, wall or bounce pad.
 
 ## Character models
+- Double jump is a knees-up full spin with the head kept still, so aiming at it stays fair. Wall jump plants both feet on the wall (`tricks` in `view.ts`; `tuck` and `kick` in `characters.ts`).
 - `src/characters.ts` loads and moves them. One skinned mesh and one draw call each, 15 shared bones (`src/rig.js`), no animation files: every pose (run in any direction, crouch, slide, jump, lean, aim, fall) is computed from position, speed and aim. The head is always drawn where head shots count.
 - Human and alien are sculpted by `design/sculpt.js` and saved to `src/bodies/*.bin` with `npm run bodies`. The robot is built in the browser by `src/robot.js`.
 - Triangles, human / robot / alien: high 120k / 84k / 103k, medium 30k / 19k / 26k, low 6.8k / 4.3k / 5.4k. The game file grew from 0.8 to 4 MB, mostly the High bodies.
