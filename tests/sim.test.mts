@@ -1,11 +1,13 @@
 // Run with: npm test. Checks every gun and piece of equipment in the pure game logic.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buy, createState, emptyInput, step, type Player, type State } from '../src/sim.ts';
+import { buy, clear, createState, emptyInput, step, type Player, type State } from '../src/sim.ts';
+import { createBot, updateBot } from '../src/bots.ts';
+import { MAPS, MATCH_MAPS } from '../src/world.ts';
 import { ECON, GEAR, GUNS, gunInfo, type GearId, type GunId } from '../src/config.ts';
 
 function arena(dist = 6) {
-  const w = createState(3), [me, foe, third, far] = w.players;
+  const w = createState(3, 'normal', 'range'), [me, foe, third, far] = w.players;
   const put = (p: Player, x: number, z: number) => { p.x = p.px = x; p.z = p.pz = z; };
   put(me, 0, 20); put(foe, 0, 20 - dist); put(third, 25, -35); put(far, -25, -36);
   me.yaw = 0; me.pitch = 0;
@@ -74,7 +76,7 @@ test('equipment', () => {
   a.run(1, () => { moved = Math.max(moved, a.foe.y); }); assert.ok(moved > 0.4); assert.equal(a.foe.health, 100);
   a = arena(4); hold(a.me, 'hole'); a.inp[0].gear1 = true; a.run(0.1); a.inp[0].gear1 = false; const z = a.foe.z; a.run(3); assert.ok(Math.abs(a.foe.z - z) > 1);
   const instant = (id: GearId, pitch = 0) => { const q = arena(12); hold(q.me, id); q.me.pitch = pitch; q.inp[0].gear1 = true; q.run(0.02); return q; };
-  a = instant('wall'); assert.equal(a.w.solids.length, createState(1).solids.length + 1); a.w.zones[0].hp = 0; a.run(0.02); assert.equal(a.w.solids.length, createState(1).solids.length);
+  a = instant('wall'); assert.equal(a.w.solids.length, createState().solids.length + 1); a.w.zones[0].hp = 0; a.run(0.02); assert.equal(a.w.solids.length, createState().solids.length);
   a = instant('decoy'); assert.equal(a.w.decoys.length, 1); a.run(7); assert.equal(a.w.decoys.length, 0);
   a = instant('pad'); a.inp[0].forward = 1; let top = 0; a.run(1.5, () => { top = Math.max(top, a.me.y); }); assert.ok(top > 3);
   a = instant('grapple', 0.05); assert.ok(a.me.grapple); a.run(0.8); assert.ok(a.me.z < 12); assert.equal(a.me.gear[0]!.n, 1);
@@ -94,4 +96,30 @@ test('guns and unused equipment survive death, points are paid', () => {
   assert.equal(a.me.deaths, 1); assert.equal(a.me.points, ECON.death); assert.ok(a.foe.points >= ECON.kill);
   a.inp[0].shopping = true; a.run(4); assert.ok(a.me.dead > 0, 'waits while shopping'); a.inp[0].shopping = false; a.run(0.1);
   assert.ok(a.me.dead <= 0); assert.deepEqual(a.me.slots, ['vx9', 'lmg']); assert.equal(a.me.ammo[1], 90); assert.equal(a.me.gear[0]!.id, 'frag');
+});
+
+for (const id of MATCH_MAPS) test(`${id}: spawns are clear, connected and hidden from each other`, () => {
+  const m = MAPS[id], [fx, fz, w, d] = m.floor, r = 0.4;
+  const solid = (x: number, z: number) => Math.abs(x - fx) > w / 2 - r || Math.abs(z - fz) > d / 2 - r || m.boxes.some(b => x + r > b.min[0] && x - r < b.max[0] && z + r > b.min[2] && z - r < b.max[2]);
+  for (const [x, z] of m.spawns) assert.ok(!solid(x, z), `spawn ${x},${z}`);
+  const seen = new Set<string>(), todo = [[Math.round(m.spawns[0][0] * 2), Math.round(m.spawns[0][1] * 2)]];
+  while (todo.length) { const [a, b] = todo.pop()!, k = `${a},${b}`; if (seen.has(k) || solid(a / 2, b / 2)) continue; seen.add(k); todo.push([a + 1, b], [a - 1, b], [a, b + 1], [a, b - 1]); }
+  for (const [x, z] of m.spawns) assert.ok(seen.has(`${Math.round(x * 2)},${Math.round(z * 2)}`), `spawn ${x},${z} is cut off`);
+  createState(1, 'normal', id);
+  let far = 0, pairs = 0; const pts = [...seen].filter((_, i) => i % 23 === 0).map(k => k.split(',').map(v => +v / 2));
+  for (let i = 0; i < pts.length; i++) for (let j = 0; j < i; j++) { pairs++; if (Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]) > 25 && clear([pts[i][0], 1.65, pts[i][1]], [pts[j][0], 1.65, pts[j][1]])) far++; }
+  assert.ok(far / pairs < 0.05, `${(100 * far / pairs).toFixed(1)}% of spots see over 25 m`);
+});
+test('The Crown: stairs walk up without jumping, walls cannot be topped', () => {
+  const w = createState(1, 'normal', 'crown'), me = w.players[0], inp = w.players.map(emptyInput);
+  Object.assign(me, { x: 5.5, z: -5, yaw: Math.PI / 2 }); inp[0].forward = 1; let top = 0; // walk along the stairs, towards -x
+  for (let i = 0; i < 200; i++) { step(w, inp); top = Math.max(top, me.y); assert.ok(!w.events.some(e => e.type === 'jump' || (e.type === 'mantle' && e.p === 0))); w.events.length = 0; }
+  assert.ok(Math.abs(top - 2.6) < 0.01, `reached ${top}`);
+  me.vy = 30; me.grounded = false; for (let i = 0; i < 100; i++) { step(w, inp); assert.ok(me.y <= MAPS.crown.cap + 1e-6); }
+});
+test('bots reach the top of The Crown', () => {
+  const w = createState(1, 'normal', 'crown'), bot = createBot(1), idle = emptyInput(); let top = 0;
+  Object.assign(w.players[0], { x: 23, z: 23 }); w.players[0].dead = 1e9;
+  for (let i = 0; i < 120 * 40 && top < 2.5; i++) { bot.goalX = 2.8; bot.goalZ = 2.8; bot.hasGoal = true; step(w, [idle, updateBot(w, bot, 1 / 120)]); top = Math.max(top, w.players[1].y); }
+  assert.ok(top > 2.5, `only got to ${top}`);
 });

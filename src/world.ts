@@ -1,26 +1,28 @@
-export interface Box { min: [number, number, number]; max: [number, number, number]; color: number; }
+export interface Box { min: [number, number, number]; max: [number, number, number]; color: number; climb?: boolean; }
+
+export interface GameMap {
+  id: MapId; name: string;
+  boxes: Box[]; spawns: [number, number][]; targets: TargetSpawn[];
+  goals: [number, number][];                       // extra places bots like to head for
+  floor: [x: number, z: number, w: number, d: number, color: number]; sky: number;
+  cap: number;                                     // feet can't go higher than this, so nobody perches on a wall
+}
+export type MapId = 'courtyard' | 'weave' | 'crown' | 'range';
 
 // x, z are the centre; y is the bottom.
 const box = (x: number, z: number, w: number, d: number, h: number, color: number, y = 0): Box =>
   ({ min: [x - w / 2, y, z - d / 2], max: [x + w / 2, y + h, z + d / 2], color });
+/** Something bots may walk up onto. */
+const climb = (x: number, z: number, w: number, d: number, h: number, color: number): Box => ({ ...box(x, z, w, d, h, color), climb: true });
+
+type Plan = [x: number, z: number, w: number, d: number, h: number, color: number];
+// Repeats a quarter of a map around the centre, so every side is equally fair.
+const turn4 = (list: Plan[]) => list.flatMap(([x, z, w, d, h, c]) => [box(x, z, w, d, h, c), box(-z, x, d, w, h, c), box(-x, -z, w, d, h, c), box(z, -x, d, w, h, c)]);
+const spawn4 = (list: [number, number][]) => list.flatMap(([x, z]): [number, number][] => [[x, z], [-z, x], [-x, -z], [z, -x]]);
+const edge = (w: number, d: number, h: number, color: number) => [
+  box(0, -d / 2 - 1, w + 4, 2, h, color), box(0, d / 2 + 1, w + 4, 2, h, color), box(-w / 2 - 1, 0, 2, d, h, color), box(w / 2 + 1, 0, 2, d, h, color)];
 
 const WALL = 0x5b6675, CRATE = 0xc98a3d, COVER = 0x8792a3, PLAT = 0x4f7d8c;
-
-export const BOXES: Box[] = [
-  box(0, -40, 62, 2, 7, WALL), box(0, 30, 62, 2, 7, WALL),
-  box(-30, -5, 2, 68, 7, WALL), box(30, -5, 2, 68, 7, WALL),
-  // crates to hop and mantle
-  box(-8, 8, 2, 2, 1.0, CRATE), box(-10.2, 8, 2, 2, 2.0, CRATE),
-  box(9, 6, 2.4, 2.4, 1.1, CRATE), box(13, 2, 2, 2, 1.0, CRATE),
-  // waist-high cover
-  box(-5, -4, 6, 0.8, 1.2, COVER), box(7, -10, 5, 0.8, 1.2, COVER),
-  box(-14, -16, 0.8, 7, 1.2, COVER), box(0, -20, 8, 0.8, 1.2, COVER),
-  // centre pillar and side lanes
-  box(0, -10, 2.5, 2.5, 4, WALL), box(-20, 0, 1, 18, 3.5, WALL), box(20, -12, 1, 18, 3.5, WALL),
-  // raised platform with steps
-  box(22, 14, 10, 8, 2.0, PLAT), box(16.2, 14, 1.6, 8, 1.3, PLAT), box(14.6, 14, 1.6, 8, 0.65, PLAT),
-  box(-22, -30, 12, 8, 1.3, PLAT),
-];
 
 export interface TargetSpawn { x: number; y: number; z: number; strafe: number; speed: number; }
 export const TARGETS: TargetSpawn[] = [
@@ -35,6 +37,78 @@ export const TARGETS: TargetSpawn[] = [
   { x: 0, y: 0, z: -34, strafe: 12, speed: 3.5 },
 ];
 
-export const SPAWNS: [number, number][] = [
+
+// ---- Courtyard: a square around one big pillar ----
+function courtyard(): GameMap {
+  const H = 4.6, SAND = 0xd9b98a, CLAY = 0xb9694a, STONE = 0xa89a86, WOOD = 0x8a5f3a;
+  return {
+    id: 'courtyard', name: 'Courtyard', sky: 0x9fd0ee, floor: [0, 0, 44, 44, 0xb7a98c], cap: 3.2,
+    boxes: [box(0, 0, 5, 5, 6, CLAY), ...turn4([
+      [8.5, -8.5, 7, 0.8, H, SAND], [12, -5.5, 0.8, 6.8, H, SAND], [0, -12.5, 6, 1, H, CLAY], [17.5, -15.5, 4, 3, H, CLAY], [18, -1, 2.4, 6, H, STONE],
+      [6, -17.5, 1, 5, H, SAND], [21, 9, 2, 1, H, SAND], [13.2, 0.4, 1, 3, H, SAND],
+      [-6.5, -4.6, 3, 0.8, 1.2, STONE], [12.5, -14, 2, 2, 1, WOOD]]), ...edge(44, 44, 6, STONE)],
+    spawns: spawn4([[20, -19.5], [12, -19.5]]), targets: [], goals: spawn4([[8, -5], [15, -9]]),
+  };
+}
+
+// ---- Basket Weave: short lanes that keep turning. Each quarter has its own colour, so you always know where you are ----
+function weave(): GameMap {
+  const H = 4.6, boxes: Box[] = [];
+  const quarter = (x: number, z: number) => x === 0 || z === 0 ? 0xd8d3c6 : x < 0 ? (z < 0 ? 0xd96a55 : 0xe3b23c) : z < 0 ? 0x4d8fd1 : 0x55a870;
+  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+    const x = i * 8, z = j * 8, flat = (i + j) % 2 === 0;
+    boxes.push(box(x, z, flat ? 7.4 : 2.4, flat ? 2.4 : 7.4, H, quarter(x, z)));
+  }
+  const POST = 0x6f7480;
+  return {
+    id: 'weave', name: 'Basket Weave', sky: 0xb5d3e6, floor: [0, 0, 42, 42, 0x8b8f96], cap: 3.2,
+    boxes: [...boxes, ...turn4([[20.4, 0, 1.2, 1.2, H, POST], [4, -4, 1.4, 1.4, H, POST], [12, -12, 1.4, 1.4, H, POST], [4, -12, 1.4, 1.4, H, POST]]), ...edge(42, 42, 6, POST)],
+    spawns: spawn4([[20, -20], [12, -20], [4, -20]]), targets: [], goals: spawn4([[12, 4], [4, 4.6]]),
+  };
+}
+
+// ---- The Crown: a tower you can climb, with a ring of rooms around it ----
+function crown(): GameMap {
+  const H = 6, STONE = 0x9aa2b5, DARK = 0x6d7488, GOLD = 0xe0a832, WOOD = 0x8a5f3a, T = 0.6;
+  const rooms: Plan[] = [
+    // the ring wall, with three doors a side
+    [-23.8, -11, 3.6, T, H, STONE], [-13.5, -11, 9.6, T, H, STONE], [-1, -11, 9.2, T, H, STONE], [9.2, -11, 3.6, T, H, STONE],
+    [16.6, -5.5, T, 6.1, H, STONE], [18.3, -19.3, 6.1, T, H, DARK], [-15.9, -17.1, T, 6.1, H, DARK], [-2.4, -18.1, T, 6.6, H, DARK],
+    [7.8, -21, 1.8, 1.8, 1, WOOD], [21.5, -12, 1.6, 1.6, 1.2, WOOD]];
+  // one staircase up each side of the tower: eight low steps, then a landing
+  const stairs: Box[] = [];
+  const side = (x: number, z: number, w: number, d: number, h: number) => stairs.push(climb(x, z, w, d, h, GOLD), climb(-z, x, d, w, h, GOLD), climb(-x, -z, w, d, h, GOLD), climb(z, -x, d, w, h, GOLD));
+  for (let i = 0; i < 8; i++) side(3.75 - i * 0.5, -5, 0.5, 2, 0.325 * (i + 1));
+  side(-1.25, -5, 1.5, 2, 2.6);
+  return {
+    id: 'crown', name: 'The Crown', sky: 0xf0c9a0, floor: [0, 0, 51, 51, 0x7f8578], cap: 4.6,
+    boxes: [climb(0, 0, 8, 8, 2.6, GOLD), box(0, 0, 2.4, 2.4, 8, DARK), ...stairs, ...turn4(rooms), ...edge(51, 51, 7, DARK)],
+    spawns: spawn4([[23, -23], [-6.5, -23], [3, -23]]), targets: [], goals: [[2.8, 2.8], [-2.8, -2.8], ...spawn4([[8, -8], [20, -4]])],
+  };
+}
+
+// ---- the original test yard, now only the target range ----
+const range = (): GameMap => ({
+  id: 'range', name: 'Target range', sky: 0x9fc4e8, floor: [0, -5, 60, 70, 0x767d72], cap: 50, targets: TARGETS, goals: [],
+  boxes: [
+  box(0, -40, 62, 2, 7, WALL), box(0, 30, 62, 2, 7, WALL),
+  box(-30, -5, 2, 68, 7, WALL), box(30, -5, 2, 68, 7, WALL),
+  // crates to hop and mantle
+  box(-8, 8, 2, 2, 1.0, CRATE), box(-10.2, 8, 2, 2, 2.0, CRATE),
+  box(9, 6, 2.4, 2.4, 1.1, CRATE), box(13, 2, 2, 2, 1.0, CRATE),
+  // waist-high cover
+  box(-5, -4, 6, 0.8, 1.2, COVER), box(7, -10, 5, 0.8, 1.2, COVER),
+  box(-14, -16, 0.8, 7, 1.2, COVER), box(0, -20, 8, 0.8, 1.2, COVER),
+  // centre pillar and side lanes
+  box(0, -10, 2.5, 2.5, 4, WALL), box(-20, 0, 1, 18, 3.5, WALL), box(20, -12, 1, 18, 3.5, WALL),
+  // raised platform with steps
+  box(22, 14, 10, 8, 2.0, PLAT), box(16.2, 14, 1.6, 8, 1.3, PLAT), box(14.6, 14, 1.6, 8, 0.65, PLAT),
+  box(-22, -30, 12, 8, 1.3, PLAT),
+],
+  spawns: [
   [0, 25], [-25, -36], [25, -35], [-25, 24], [25, 24], [-25, -8], [26, -12], [0, -36], [12, 22], [-12, -36],
-];
+],
+});
+
+export const MAPS: Record<MapId, GameMap> = { courtyard: courtyard(), weave: weave(), crown: crown(), range: range() };
+export const MATCH_MAPS: MapId[] = ['courtyard', 'weave', 'crown'];

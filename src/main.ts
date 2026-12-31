@@ -5,6 +5,7 @@ import { createView } from './view';
 import { initAudio, setVolume, sfx } from './audio';
 import { HITS } from './hitsounds';
 import { moveFocus, pad, pollPad } from './pad';
+import { MATCH_MAPS, type MapId } from './world';
 import { createShop } from './shop';
 import { discover, progress, revealed, setBranches, view as shopView } from './progress';
 
@@ -16,7 +17,7 @@ const view = createView(canvas);
 
 const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, scale: 1, vol: 0.6, padSens: 1, assist: 1, rumble: 1, invert: 0, showAll: 0 };
 Object.assign(settings, { hitFx: 0, soundSet: 0 });
-const choices: Record<string, string> = { mode: 'match', skill: 'normal', bots: '4' };
+const choices: Record<string, string> = { mode: 'match', skill: 'normal', bots: '4', map: 'courtyard' };
 try { Object.assign(choices, JSON.parse(localStorage.getItem('shootaz-match') ?? '{}')); } catch { /* storage unavailable */ }
 try { Object.assign(settings, JSON.parse(localStorage.getItem('shootaz') ?? '{}')); } catch { /* storage unavailable */ }
 // the sound list changed, so an old saved pick would point at the wrong sound
@@ -42,7 +43,9 @@ const save = () => {
 function newGame() {
   document.getElementById('killfeed')!.textContent = '';
   const n = choices.mode === 'range' ? 0 : +choices.bots;
-  world = createState(n, choices.skill as Skill);
+  const map = choices.map === 'random' ? MATCH_MAPS[Math.floor(Math.random() * MATCH_MAPS.length)] : choices.map as MapId;
+  world = n ? createState(n, choices.skill as Skill, map) : createState();
+  view.setMap(world.map);
   bots = Array.from({ length: n }, (_, i) => createBot(i + 1));
   (window as any).__game = { world, step, updateBot, bots };
 }

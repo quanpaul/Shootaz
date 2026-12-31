@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BOXES } from './world';
+import type { GameMap } from './world';
 import { eyePos, gunId, gunOf, height, type Boom, type Player, type Seg, type State, type Vec } from './sim';
 import { gunInfo, LEAN, type GunId } from './config';
 import { gunGeometry, hasDot, muzzleZ } from './models';
@@ -35,8 +35,8 @@ export function createView(canvas: HTMLCanvasElement) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.autoClear = false;
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x9fc4e8);
-  scene.fog = new THREE.Fog(0x9fc4e8, 50, 120);
+  const sky = new THREE.Color(), fog = new THREE.Fog(0xffffff, 45, 120);
+  scene.background = sky; scene.fog = fog;
   const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 200);
   camera.rotation.order = 'YXZ';
   const lights = () => {
@@ -47,14 +47,24 @@ export function createView(canvas: HTMLCanvasElement) {
 
   // The whole level is one mesh: one draw call.
   const grid = gridTexture();
-  const geos = BOXES.map(b => {
-    const s = [0, 1, 2].map(i => b.max[i] - b.min[i]);
-    return worldBox(s[0], s[1], s[2], b.color).translate(b.min[0] + s[0] / 2, b.min[1] + s[1] / 2, b.min[2] + s[2] / 2);
-  });
-  geos.push(worldBox(60, 1, 70, 0x767d72).translate(0, -0.5, -5));
-  const level = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshLambertMaterial({ map: grid, vertexColors: true }));
+  const level = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({ map: grid, vertexColors: true }));
   level.matrixAutoUpdate = false;
   scene.add(level);
+  let shownMap = '';
+  function setMap(map: GameMap) {
+    if (shownMap === map.id) return;
+    shownMap = map.id;
+    sky.set(map.sky); fog.color.set(map.sky);
+    const geos = map.boxes.map((b, i) => {
+      // boxes that overlap would flicker where their faces line up, so each is a hair different
+      const s = [0, 1, 2].map(a => b.max[a] - b.min[a] + (i % 9) * 0.0016);
+      return worldBox(s[0], s[1], s[2], b.color).translate((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2);
+    });
+    const [x, z, w, d, color] = map.floor;
+    geos.push(worldBox(w, 1, d, color).translate(x, -0.5, z));
+    level.geometry.dispose();
+    level.geometry = mergeGeometries(geos);
+  }
 
   const lambert = (c: number) => new THREE.MeshLambertMaterial({ color: c });
   const mesh = (w: number, h: number, d: number, m: THREE.Material, x = 0, y = 0, z = 0) => {
@@ -235,7 +245,7 @@ export function createView(canvas: HTMLCanvasElement) {
     }
   }
 
-  let bobT = 0, swayX = 0, swayY = 0, landDip = 0, roll = 0, fovKick = 0, eye = 1.65;
+  let lastY = 0, stairs = 0, bobT = 0, swayX = 0, swayY = 0, landDip = 0, roll = 0, fovKick = 0, eye = 1.65;
 
   function resize(scale: number) {
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5) * scale);
@@ -251,13 +261,17 @@ export function createView(canvas: HTMLCanvasElement) {
     const ease = (k: number) => 1 - Math.exp(-k * dt);
     eye += (eyeTarget - eye) * ease(18);
     landDip *= Math.exp(-10 * dt);
+    // walking up steps moves the body in small jumps; let the camera glide over them
+    const rise = s.y - lastY; lastY = s.y;
+    if (s.grounded && s.mantle <= 0 && Math.abs(rise) > 0.05 && Math.abs(rise) < 0.7) stairs -= rise;
+    stairs = Math.max(-0.7, Math.min(0.7, stairs * Math.exp(-13 * dt)));
     roll += ((s.sliding ? 0.045 : 0) - roll) * ease(10);
     fovKick += ((s.sliding ? 7 : s.sprinting ? 4 : 0) - fovKick) * ease(9);
     if (s.grounded && !s.sliding && speed > 1) bobT += dt * speed * 1.5;
     const bobAmt = s.grounded && !s.sliding ? Math.min(1, speed / 7) * (1 - s.ads * 0.9) : 0;
 
     const e = eyePos(s);
-    camera.position.set(s.px + (s.x - s.px) * alpha + e[0] - s.x, s.py + (s.y - s.py) * alpha + eye - landDip, s.pz + (s.z - s.pz) * alpha + e[2] - s.z);
+    camera.position.set(s.px + (s.x - s.px) * alpha + e[0] - s.x, s.py + (s.y - s.py) * alpha + eye - landDip + stairs, s.pz + (s.z - s.pz) * alpha + e[2] - s.z);
     camera.rotation.set(s.pitch + s.recoilPitch, s.yaw + s.recoilYaw, roll - s.lean * LEAN.roll + (s.dead > 0 ? 0.35 : 0));
     const g = gunOf(s), id = gunId(s);
     const zoom = 1 - g.zoom * s.ads;
@@ -297,5 +311,5 @@ export function createView(canvas: HTMLCanvasElement) {
     renderer.render(vmScene, vmCam);
   }
 
-  return { frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
+  return { setMap, frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
 }

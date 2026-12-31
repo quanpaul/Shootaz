@@ -1,7 +1,7 @@
 // Pure game simulation: no DOM, no rendering. Input goes in, state and events come out.
 // Kept separate so a multiplayer server can run the same code later.
 import { BRANCHES, ECON, GEAR, gearInfo, gunInfo, LEAN, MATCH, MOVE, NADE, TARGET, TICK, VITALS, YAW_PATTERN, type GearId, type Gun, type GunId, type Skill } from './config';
-import { BOXES, SPAWNS, TARGETS, type Box, type TargetSpawn } from './world';
+import { MAPS, type Box, type MapId, type TargetSpawn } from './world';
 
 export type Vec = [number, number, number];
 export interface Input {
@@ -72,23 +72,26 @@ export const gunOf = (s: Player): Gun => gunInfo(gunId(s));
 const BOT_NAMES = ['Vex', 'Mako', 'Juno', 'Brick', 'Nyx'];
 
 /** bots = 0 gives the target range, where all gear is free and never runs out. */
-export function createState(bots = 0, skill: Skill = 'normal') {
-  const players = [createPlayer(0, 'You', 0, 20)];
-  players[0].yaw = 0;
-  for (let i = 0; i < bots; i++) players.push(createPlayer(i + 1, BOT_NAMES[i], SPAWNS[i][0], SPAWNS[i][1]));
-  solids = BOXES;
+export function createState(bots = 0, skill: Skill = 'normal', mapId: MapId = bots ? 'courtyard' : 'range') {
+  const map = MAPS[mapId], at = map.spawns;
+  // spread everyone around the map to begin with
+  const spot = (i: number) => at[Math.round(i * at.length / (bots + 1)) % at.length];
+  const players = [mapId === 'range' ? createPlayer(0, 'You', 0, 20) : createPlayer(0, 'You', ...spot(0))];
+  if (mapId === 'range') players[0].yaw = 0;
+  for (let i = 0; i < bots; i++) players.push(createPlayer(i + 1, BOT_NAMES[i], ...spot(i + 1)));
+  solids = map.boxes;
   return {
-    players, skill, range: bots === 0, seed: (Math.random() * 1e9) | 0, over: 0, winner: -1,
-    targets: (bots ? [] : TARGETS).map((s): Target => ({ spawn: s, x: s.x, y: s.y, z: s.z, px: s.x, hp: TARGET.health, dead: 0, t: s.x })),
+    map, players, skill, range: bots === 0, seed: (Math.random() * 1e9) | 0, over: 0, winner: -1,
+    targets: (bots ? [] : map.targets).map((s): Target => ({ spawn: s, x: s.x, y: s.y, z: s.z, px: s.x, hp: TARGET.health, dead: 0, t: s.x })),
     projs: [] as Proj[], zones: [] as Zone[], echoes: [] as Echo[], decoys: [] as Player[],
-    solids: BOXES as Box[], // the map plus any pocket walls
+    solids: map.boxes, // the map plus any pocket walls
     events: [] as Ev[],
   };
 }
 export type State = ReturnType<typeof createState>;
 
 // The boxes everything collides with right now. step() points this at the running match.
-let solids: Box[] = BOXES;
+let solids: Box[] = MAPS.range.boxes;
 export const getSolids = () => solids;
 
 export function rand(s: State) {
@@ -247,7 +250,8 @@ function move(w: State, s: Player, inp: Input, dt: number) {
     s.vy = 0; s.grounded = true;
   } else if (hit) {
     s.y = hit.min[1] - height(s) - 1e-4; s.vy = 0;
-  } else s.y = ny;
+  } else if (ny > w.map.cap) { s.y = w.map.cap; s.vy = Math.min(0, s.vy); }
+  else s.y = ny;
 
   if (!s.grounded && inp.forward > 0 && s.vy < 3) tryMantle(w, s, -sin, -cos);
 }
@@ -627,7 +631,7 @@ function useInstant(w: State, s: Player, slot: number) {
   }
   spend(w, s, slot);
 }
-const rebuild = (w: State) => { solids = w.solids = [...BOXES, ...w.zones.filter(z => z.box).map(z => z.box!)]; };
+const rebuild = (w: State) => { solids = w.solids = [...w.map.boxes, ...w.zones.filter(z => z.box).map(z => z.box!)]; };
 
 function gear(w: State, s: Player, inp: Input, dt: number) {
   s.blind = Math.max(0, s.blind - dt);
@@ -857,13 +861,16 @@ export function eyePos(s: Player): [number, number, number] {
 }
 
 function respawn(w: State, s: Player) {
-  // pick the spawn point farthest from anyone alive
-  let best = SPAWNS[0], bestD = -1;
-  for (const sp of SPAWNS) {
-    let near = 1e9;
-    for (const p of w.players) if (p !== s && p.dead <= 0) near = Math.min(near, Math.hypot(p.x - sp[0], p.z - sp[1]));
-    near *= 0.8 + rand(w) * 0.4;
-    if (near > bestD) { bestD = near; best = sp; }
+  // far from everyone, and out of sight if at all possible
+  let best = w.map.spawns[0], bestD = -1;
+  for (const sp of w.map.spawns) {
+    let score = 1e9;
+    for (const p of w.players) if (p !== s && p.dead <= 0) {
+      const d = Math.min(24, Math.hypot(p.x - sp[0], p.z - sp[1]));
+      score = Math.min(score, clear([sp[0], 1.6, sp[1]], eyePos(p)) ? d * 0.3 : d);
+    }
+    score *= 0.75 + rand(w) * 0.5;
+    if (score > bestD) { bestD = score; best = sp; }
   }
   const fresh = createPlayer(s.id, s.name, best[0], best[1]);
   const { kills, deaths, shots, hits, points, owned, slots, cur, gear } = s;

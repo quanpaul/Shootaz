@@ -1,38 +1,51 @@
 // Bots only produce the same Input a human would, so they obey the same movement and gun rules.
 import { BRANCHES, gunInfo, MOVE, NADE, SKILL, type GearId, type GunId } from './config';
-import { BOXES, SPAWNS } from './world';
+import type { GameMap } from './world';
 import { buy, canBuy, clear, emptyInput, eyeHeight, eyePos, gunOf, height, needs, priceOf, rand, type Input, type Player, type State } from './sim';
 
-// ---- navigation grid (1 m cells, ground level) ----
-const X0 = -29, Z0 = -39, W = 58, D = 68;
-const blocked = new Uint8Array(W * D);
-for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) {
-  const x = X0 + i + 0.5, z = Z0 + j + 0.5, r = MOVE.radius + 0.15;
-  blocked[j * W + i] = BOXES.some(b => x + r > b.min[0] && x - r < b.max[0] && z + r > b.min[2] && z - r < b.max[2] && b.max[1] > 0.35 && b.min[1] < 1.8) ? 1 : 0;
+// ---- navigation grid (1 m cells). Each cell knows its ground height, so bots can use stairs and drop off edges ----
+interface Nav { x0: number; z0: number; w: number; d: number; blocked: Uint8Array; h: Float32Array; prev: Int32Array; queue: Int32Array; }
+const navs = new Map<string, Nav>();
+function navFor(map: GameMap): Nav {
+  let n = navs.get(map.id);
+  if (n) return n;
+  const [fx, fz, fw, fd] = map.floor, x0 = Math.floor(fx - fw / 2), z0 = Math.floor(fz - fd / 2), w = Math.ceil(fw) + 1, d = Math.ceil(fd) + 1;
+  n = { x0, z0, w, d, blocked: new Uint8Array(w * d), h: new Float32Array(w * d), prev: new Int32Array(w * d), queue: new Int32Array(w * d) };
+  const r = MOVE.radius + 0.15;
+  for (let c = 0; c < w * d; c++) {
+    const x = x0 + (c % w) + 0.5, z = z0 + Math.floor(c / w) + 0.5;
+    let h = 0;
+    for (const b of map.boxes) if (b.climb && x > b.min[0] && x < b.max[0] && z > b.min[2] && z < b.max[2]) h = Math.max(h, b.max[1]);
+    n.h[c] = h;
+    n.blocked[c] = map.boxes.some(b => x + r > b.min[0] && x - r < b.max[0] && z + r > b.min[2] && z - r < b.max[2] && b.max[1] > h + (b.climb ? 0.7 : 0.35))
+      || Math.abs(x - fx) > fw / 2 - 0.4 || Math.abs(z - fz) > fd / 2 - 0.4 ? 1 : 0;
+  }
+  navs.set(map.id, n);
+  return n;
 }
-const prev = new Int32Array(W * D), queue = new Int32Array(W * D);
+let nav: Nav; // the map of the bot being updated
 const cellOf = (x: number, z: number) =>
-  Math.max(0, Math.min(D - 1, Math.floor(z - Z0))) * W + Math.max(0, Math.min(W - 1, Math.floor(x - X0)));
-const cx = (c: number) => X0 + (c % W) + 0.5, cz = (c: number) => Z0 + Math.floor(c / W) + 0.5;
+  Math.max(0, Math.min(nav.d - 1, Math.floor(z - nav.z0))) * nav.w + Math.max(0, Math.min(nav.w - 1, Math.floor(x - nav.x0)));
+const cx = (c: number) => nav.x0 + (c % nav.w) + 0.5, cz = (c: number) => nav.z0 + Math.floor(c / nav.w) + 0.5;
 
 function clearLine(x0: number, z0: number, x1: number, z1: number) {
-  const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) * 2);
-  for (let i = 1; i <= n; i++) if (blocked[cellOf(x0 + (x1 - x0) * i / n, z0 + (z1 - z0) * i / n)]) return false;
+  const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) * 2), h = nav.h[cellOf(x0, z0)];
+  for (let i = 1; i <= n; i++) { const c = cellOf(x0 + (x1 - x0) * i / n, z0 + (z1 - z0) * i / n); if (nav.blocked[c] || Math.abs(nav.h[c] - h) > 0.1) return false; }
   return true;
 }
 
 function findPath(fx: number, fz: number, tx: number, tz: number): number[] {
-  const start = cellOf(fx, fz), goal = cellOf(tx, tz);
+  const { w, d, prev, queue, blocked, h } = nav, start = cellOf(fx, fz), goal = cellOf(tx, tz);
   prev.fill(-1); prev[start] = start; queue[0] = start;
   let head = 0, tail = 1, best = start, bestD = 1e9;
   while (head < tail) {
     const c = queue[head++];
-    const d = Math.abs(cx(c) - tx) + Math.abs(cz(c) - tz);
-    if (d < bestD) { bestD = d; best = c; }
+    const far = Math.abs(cx(c) - tx) + Math.abs(cz(c) - tz);
+    if (far < bestD) { bestD = far; best = c; }
     if (c === goal) break;
-    const i = c % W;
-    for (const n of [i > 0 ? c - 1 : -1, i < W - 1 ? c + 1 : -1, c - W, c + W]) {
-      if (n < 0 || n >= W * D || prev[n] >= 0 || blocked[n]) continue;
+    const i = c % w;
+    for (const n of [i > 0 ? c - 1 : -1, i < w - 1 ? c + 1 : -1, c - w, c + w]) {
+      if (n < 0 || n >= w * d || prev[n] >= 0 || blocked[n] || h[n] - h[c] > 0.7) continue;
       prev[n] = c; queue[tail++] = n;
     }
   }
@@ -55,7 +68,7 @@ export function createBot(id: number) {
     id, input: emptyInput(), target: null as Player | null, seen: 0, lost: 9, lastX: 0, lastZ: 0, think: id * 0.02,
     path: [] as number[], repath: 0, goalX: 0, goalZ: 0, hasGoal: false,
     strafe: 1, strafeT: 0, errYaw: 0, errPitch: 0, errT: 0, burst: 0, rest: 0, head: false, stuck: 0,
-    branch: -1, saver: false, shopT: 1 + id * 0.3, gearT: 6, cookFor: 0, slot: 0,
+    branch: -1, saver: false, shopT: 1 + id * 0.3, gearT: 6, cookFor: 0, slot: 0, still: 0, atX: 0, atZ: 0,
   };
 }
 export type Bot = ReturnType<typeof createBot>;
@@ -85,6 +98,7 @@ const lob = (dist: number) => Math.asin(Math.min(1, NADE.gravity * dist * 0.85 /
 
 export function updateBot(w: State, bot: Bot, dt: number): Input {
   const me = w.players[bot.id], inp = bot.input, k = SKILL[w.skill];
+  nav = navFor(w.map);
   inp.forward = inp.right = inp.swap = 0;
   inp.sprint = inp.crouch = inp.crouchPressed = inp.jumpPressed = inp.fire = inp.ads = inp.reloadPressed = inp.gear1 = inp.gear2 = false;
   if ((bot.shopT -= dt) <= 0) { bot.shopT = 0.8 + rand(w); shop(w, bot, me); }
@@ -176,7 +190,8 @@ export function updateBot(w: State, bot: Bot, dt: number): Input {
     if (gun.special === 'sticky' && t) inp.ads = w.projs.some(p => p.kind === 'sticky' && p.owner === me.id && p.stuck && Math.hypot(p.x - t.x, p.z - t.z) < 3);
     if (t) { bot.goalX = bot.lastX; bot.goalZ = bot.lastZ; bot.hasGoal = true; }
     if (!bot.hasGoal || Math.hypot(bot.goalX - me.x, bot.goalZ - me.z) < 2) {
-      const sp = SPAWNS[Math.floor(rand(w) * SPAWNS.length)];
+      // head for the busy spots more often than the edges
+      const from = w.map.goals.length && rand(w) < 0.25 ? w.map.goals : w.map.spawns, sp = from[Math.floor(rand(w) * from.length)];
       bot.goalX = sp[0]; bot.goalZ = sp[1]; bot.hasGoal = true; bot.repath = 0;
       if (t && bot.lost > 0.5) bot.target = null;
     }
@@ -197,6 +212,12 @@ export function updateBot(w: State, bot: Bot, dt: number): Input {
 
   if (throwing && t && !visible) { wantYaw = Math.atan2(-(bot.lastX - me.x), -(bot.lastZ - me.z)); wantPitch = lob(range); inp.sprint = false; }
   if (blind) { wantYaw += Math.sin(w.seed) * 0.8; inp.fire = false; }
+  // wedged somewhere, or stuck in a stand-off: shake loose and go elsewhere
+  if (Math.hypot(me.x - bot.atX, me.z - bot.atZ) > 0.4) { bot.still = 0; bot.atX = me.x; bot.atZ = me.z; }
+  else if ((bot.still += dt) > 2.5) {
+    if (bot.still > 3) { bot.still = 0; bot.hasGoal = false; bot.path.length = 0; if (!visible) bot.target = null; }
+    inp.forward = -1; inp.right = bot.strafe; inp.jumpPressed = bot.still < 2.52;
+  }
   const turn = k.turn * dt;
   me.yaw += Math.max(-turn, Math.min(turn, wrap(wantYaw - me.yaw)));
   me.pitch += Math.max(-turn, Math.min(turn, wantPitch - me.pitch));
