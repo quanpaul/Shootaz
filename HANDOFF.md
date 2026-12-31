@@ -17,6 +17,8 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 - **Build 6 (shop, guns, equipment, controllers)** got a "very nice" but no detailed notes. Owner playtested build 7 (mystery shop): "looking good". Build 8 (three maps): enjoyed, no favourite map yet, but Normal bots were far too strong and the VX-9 fired too fast; both changed in build 9. **Builds 9 to 12 (bots, multiplayer, duel maps, menu) have not had detailed feedback yet.** Build 5 got a brief "I like it so far"; whether the low bloom is too strong is still open.
 
 - **Build 14 (characters, Graphics setting):** "I really like everything you added". On High it just starts to dip below 165 FPS in matches; Medium holds 165. The speed test said about 70, because it puts 8 characters at point-blank range, a much heavier scene than a match.
+- **First real playtest with a friend (31 Dec, build 15):** the friend is on another network, on a MacBook, and they played matches with 5 bots. Friend's frame rate on Low went from about 70 in game 1 to 47 in game 2. He probably had heavy tabs open; no speed test or Mac model yet. Checked since: six online matches in a row on Low showed no build-up (memory 11 MB, same page nodes, listeners, sounds and graphics objects), our own code takes about 3 ms a frame, and the game rules don't slow down over long matches. So heat, battery mode or other tabs are likelier than a leak, but none of this was tested on a Mac or with a real graphics chip.
+- **Owner is thinking of toning the models down "just a hair".** Not decided or started. Levels of detail are the sizes in `regions()` in `design/sculpt.js` (human, alien; then `npm run bodies`) and `q` in `src/robot.js`. On Low, resolution and edge smoothing (`antialias` is on at every setting) are likely better savings than simpler models.
 
 ## What's in the game
 - Sprint, crouch, slide, slide-hop, air strafing, mantle, Q / E lean
@@ -84,7 +86,7 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 2. **Owner notes still wanted on builds 6 to 10.** Ask about prices, favourite and least favourite guns, and controller feel.
 3. **Balance to watch:** on the old open yard, bots did best with the Overheater and barely used the Kickback Shotgun. On the new, tighter maps the Kickback is now among their top guns. Bots are not people, so confirm by playing.
 4. **Map feedback.** Bot matches (clean 1v1 kills / kills over 20 m / seconds from spawn to first fight): Courtyard 49 / 5% / 4.0, Blockhouse 54 / 1% / 4.5, The Crown 52 / 3% / 4.3; old yard 38 / 53% / 2.0. Expect a few points of noise.
-5. **Multiplayer over the real internet is untested.** It was only tested between browsers on one machine with fake lag. First thing to ask the owner.
+5. **Multiplayer over the real internet:** first playtest happened on 31 Dec. Ask for the ping, any snapping back, and whether hits felt fair; none of that has been reported yet.
 6. **Hitmarker sound** is Faint X for now, but the owner isn't sold on it. Alternatives are in the menu. Do not use ripped game audio.
 7. **Next:** ask whether High now holds 165 FPS in matches. Then first-person hands and better guns, then map lighting and props. Reloads and gun kick don't show on other players yet.
 8. **Multiplayer, later:** a relay (TURN) server for people whose networks block direct connections, a web link instead of sending the file, and a dedicated server if hosts' advantage or cheating ever matters.
