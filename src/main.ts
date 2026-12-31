@@ -3,6 +3,7 @@ import { createState, step, look, eyeHeight, emptyInput, type State, type Ev } f
 import { createBot, updateBot, type Bot } from './bots';
 import { createView } from './view';
 import { initAudio, setVolume, sfx } from './audio';
+import { HITS, HEADS } from './hitsounds';
 
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const canvas = $<HTMLCanvasElement>('game');
@@ -47,6 +48,7 @@ for (const key of Object.keys(choices)) {
 }
 for (const key of ['hitFx', 'headFx']) {
   const el = $<HTMLSelectElement>(key);
+  el.append(...(key === 'hitFx' ? HITS : HEADS).map((h, i) => new Option(h.name, String(i))));
   el.value = String(settings[key]);
   el.onchange = () => {
     settings[key] = +el.value; save(); initAudio(settings.vol);
