@@ -48,6 +48,8 @@
   #gearHud{right:28px;bottom:118px;text-align:right;font-weight:600;font-size:14px;line-height:1.6;white-space:pre}
   #points{left:24px;bottom:158px;font-weight:700;font-size:15px} #points.lit{color:#ffd257}
   #killfeed{bottom:186px}
+  #abilities{left:50%;bottom:44px;transform:translateX(-50%);display:flex;gap:10px} #abilities div{--fill:100%;display:flex;gap:8px;align-items:center;min-width:104px;padding:6px 10px;border-radius:5px;font-size:14px;font-weight:700;background:linear-gradient(90deg,#33506ee6 var(--fill),#0009 var(--fill))} #abilities b{background:#fff;color:#111;text-shadow:none;border-radius:3px;padding:0 6px} #abilities i{margin-left:auto;font-style:normal} #abilities [data-s=wait]{opacity:.65} #abilities [data-s=on]{background:#1f9d62}
+  #siphonFx{inset:0;opacity:0;box-shadow:inset 0 0 110px 12px #2fe08a} #other{white-space:pre;line-height:1.4}
   #banner{white-space:pre-line}
   #blind{inset:0;background:#fff;opacity:0} #smoke{inset:0;background:#c8cdd4;opacity:0}
   #scope{inset:0;opacity:0;background:linear-gradient(#000c,#000c) 50% 50%/1.5px 100% no-repeat,linear-gradient(#000c,#000c) 50% 50%/100% 1.5px no-repeat,radial-gradient(circle closest-side,#0000 86%,#000 88%)}
@@ -96,6 +98,8 @@
 <div class="hud" id="ammo"><div id="count"></div><small id="gunName"></small><div id="other"></div></div>
 <div class="hud" id="gearHud"></div>
 <div class="hud" id="points"></div>
+<div class="hud" id="abilities"><div id="dashHud"><b></b><span>Dash</span><i></i></div><div id="siphonHud"><b></b><span>Siphon</span><i></i></div></div>
+<div class="hud" id="siphonFx"></div>
 <div class="hud" id="gauge"><div id="gaugeBar"></div></div>
 <div class="hud" id="vitals"><div class="bar"><i id="sbar"></i></div><div class="bar"><i id="hbar"></i></div></div>
 <div class="hud" id="killfeed"></div>
@@ -111,7 +115,7 @@
   <div id="guns"></div><h3>Equipment (carry two)</h3><div id="gear"></div>
 </div></div>
 <div id="menu"><div id="panel">
-  <div id="top"><h1>SHOOTAZ</h1><span class="keys">Prototype 12</span></div>
+  <div id="top"><h1>SHOOTAZ</h1><span class="keys">Prototype 13</span></div>
   <div id="tabs" role="tablist"><button data-tab="play">Play</button><button data-tab="friends" id="friendsTab">Friends</button><button data-tab="controls">Controls</button><button data-tab="video">Video</button><button data-tab="sound">Sound</button><button data-tab="progress">Progress</button></div>
   <div id="actions"><button id="play">PLAY</button><button class="alt" id="quit">Leave match</button></div>
 
@@ -140,7 +144,8 @@
 
   <div class="tab" id="tab-controls">
     <div class="keys"><b>Move:</b> WASD · Shift sprint · Space jump · C crouch, or slide while sprinting · Q and E lean<br>
-    <b>Fight:</b> left mouse fires · right mouse aims · R reload · X or wheel switches gun · G and F use equipment (hold, let go to throw) · B shop</div>
+    <b>Fight:</b> left mouse fires · right mouse aims · R reload · 1, 2 or wheel switches gun · G and T use equipment (hold, let go to throw) · B shop<br>
+    <b>Abilities:</b> F dash (a kill makes it ready again) · X siphon (for 3 seconds, hitting people refills your shield)</div>
   <label>Sensitivity <input type="range" id="sens" min="0.2" max="4" step="0.05"><span></span></label>
   <label>ADS sensitivity <input type="range" id="adsSens" min="0.3" max="1.5" step="0.05"><span></span></label>
     <details><summary>Controller</summary>
@@ -148,7 +153,7 @@
   <label>Controller aim assist <select id="assist"><option value="1">On</option><option value="0">Off</option></select></label>
   <label>Controller vibration <select id="rumble"><option value="1">On</option><option value="0">Off</option></select></label>
   <label>Controller up/down <select id="invert"><option value="0">Normal</option><option value="1">Inverted</option></select></label>
-      <div class="keys">LT aim · RT fire · A jump · B crouch or slide · X reload · Y switch gun · LB and RB equipment · click left stick to sprint · while aiming, click a stick to lean · View or D-pad up for the shop. In menus, LB and RB switch tabs. PlayStation buttons match by position.</div></details>
+      <div class="keys">LT aim · RT fire · A jump · B crouch or slide · X reload · Y switch gun · LB and RB equipment · click left stick to sprint · click right stick to dash · D-pad down, left or right for siphon · while aiming, click a stick to lean · View or D-pad up for the shop. In menus, LB and RB switch tabs. PlayStation buttons match by position.</div></details>
     <details><summary>Change keys</summary><div id="binds"></div><button class="alt" id="reset">Reset to defaults</button></details>
   </div>
 

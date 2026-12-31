@@ -68,7 +68,7 @@ export function createBot(id: number) {
     id, input: emptyInput(), target: null as Player | null, seen: 0, lost: 9, lastX: 0, lastZ: 0, think: id * 0.02,
     path: [] as number[], repath: 0, goalX: 0, goalZ: 0, hasGoal: false,
     strafe: 1, strafeT: 0, errYaw: 0, errPitch: 0, errT: 0, burst: 0, rest: 0, head: false, stuck: 0,
-    branch: -1, saver: false, shopT: 1 + id * 0.3, gearT: 6, cookFor: 0, slot: 0, still: 0, atX: 0, atZ: 0,
+    branch: -1, saver: false, shopT: 1 + id * 0.3, gearT: 6, cookFor: 0, slot: 0, still: 0, abilityT: 1, atX: 0, atZ: 0,
   };
 }
 export type Bot = ReturnType<typeof createBot>;
@@ -100,7 +100,7 @@ export function updateBot(w: State, bot: Bot, dt: number): Input {
   const me = w.players[bot.id], inp = bot.input, k = SKILL[w.skill];
   nav = navFor(w.map);
   inp.forward = inp.right = inp.swap = 0;
-  inp.sprint = inp.crouch = inp.crouchPressed = inp.jumpPressed = inp.fire = inp.ads = inp.reloadPressed = inp.gear1 = inp.gear2 = false;
+  inp.sprint = inp.crouch = inp.crouchPressed = inp.jumpPressed = inp.fire = inp.ads = inp.reloadPressed = inp.dash = inp.siphon = inp.gear1 = inp.gear2 = false;
   if ((bot.shopT -= dt) <= 0) { bot.shopT = 0.8 + rand(w); shop(w, bot, me); }
   if (me.dead > 0) { bot.target = null; bot.hasGoal = false; bot.path.length = 0; bot.cookFor = 0; return inp; }
   const blind = me.blind > 0.3;
@@ -181,6 +181,16 @@ export function updateBot(w: State, bot: Bot, dt: number): Input {
     // set off planted charges when someone is standing by one
     if (gun.special === 'sticky') inp.ads = w.projs.some(p => p.kind === 'sticky' && p.owner === me.id && p.stuck && Math.hypot(p.x - t.x, p.z - t.z) < 3);
 
+    // abilities: a few times a second, decide whether this is the moment
+    if ((bot.abilityT -= dt) <= 0) {
+      bot.abilityT = 0.25;
+      const life = me.health + me.shield, hit = me.sinceHurt < 0.5;
+      if (hit && me.siphonCd <= 0 && life < 115 && dist < 25 && rand(w) < k.wits) inp.siphon = true;
+      if (me.dashCd <= 0 && rand(w) < k.wits * 0.6) {
+        if (hit && life < 100) { inp.dash = true; inp.right = bot.strafe; inp.forward = life < 55 ? -1 : 0; }      // slip out of their aim
+        else if (dist > gun.ideal[1] && dist < gun.ideal[1] + 7) { inp.dash = true; inp.forward = 1; inp.right = 0; } // close the gap
+      }
+    }
     const onTarget = Math.abs(wrap(wantYaw - me.yaw)) < Math.max(0.05, (gun.pellets ? 0.9 : 0.6) / dist) + bot.errYaw * 0.2;
     if (bot.rest > 0) bot.rest -= dt;
     else if (bot.seen > k.reaction && onTarget && !throwing && dist < (gun.range ?? 99) + 1) {

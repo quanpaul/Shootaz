@@ -109,6 +109,10 @@ export const sfx = {
     else if (kind === 'impulse') { tone(0.8 * v, 0.3, 420, 60); noise(0.4 * v, 0.2, 1200); }
     else { tone(0.4 * v, 0.12, 500, 1500); tone(0.4 * v, 0.14, 1500, 500, 'sine', 0.1); }
   },
+  dash() { noise(0.4, 0.2, 1500, 'bandpass'); tone(0.22, 0.16, 520, 140, 'triangle'); },
+  dashReady() { tone(0.16, 0.07, 880, 1320, 'triangle', 0.09); },
+  siphon() { tone(0.32, 0.45, 180, 560, 'sawtooth'); tone(0.2, 0.5, 360, 1120, 'sine', 0.04); noise(0.12, 0.4, 2400, 'bandpass'); },
+  drain() { tone(0.1, 0.09, 700, 1150, 'sine'); },
   charge() { tone(0.22, 0.7, 140, 900, 'sawtooth'); },
   overheat() { noise(0.4, 1.1, 5200, 'highpass'); tone(0.25, 0.3, 700, 160, 'square'); },
   swap() { noise(0.16, 0.04, 2200, 'bandpass'); noise(0.14, 0.03, 3100, 'bandpass', 0.07); },

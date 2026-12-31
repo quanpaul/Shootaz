@@ -1,6 +1,6 @@
 // Pure game simulation: no DOM, no rendering. Input goes in, state and events come out.
 // Kept separate so a multiplayer server can run the same code later.
-import { BRANCHES, ECON, GEAR, gearInfo, gunInfo, LEAN, MATCH, MOVE, NADE, TARGET, TICK, VITALS, YAW_PATTERN, type GearId, type Gun, type GunId, type Skill } from './config';
+import { BRANCHES, DASH, ECON, GEAR, gearInfo, gunInfo, LEAN, MATCH, MOVE, NADE, SIPHON, TARGET, TICK, VITALS, YAW_PATTERN, type GearId, type Gun, type GunId, type Skill } from './config';
 import { MAPS, type Box, type MapId, type TargetSpawn } from './world';
 
 export type Vec = [number, number, number];
@@ -9,6 +9,7 @@ export interface Input {
   sprint: boolean; crouch: boolean; crouchPressed: boolean; jumpPressed: boolean;
   fire: boolean; ads: boolean; reloadPressed: boolean; lean: number; // -1 left, 1 right
   swap: number;                    // 0 nothing, 1 or 2 picks that gun, 3 switches
+  dash: boolean; siphon: boolean;  // pressed this tick
   gear1: boolean; gear2: boolean;  // held down: throwables go on release
   // Only set for players on other computers. They own their aim, so it is sent whole: yaw, pitch, recoil pitch, recoil yaw.
   aim?: [number, number, number, number];
@@ -16,7 +17,7 @@ export interface Input {
   shopping: boolean;               // holds off the respawn while the shop is open
 }
 
-export const emptyInput = (): Input => ({ forward: 0, right: 0, sprint: false, crouch: false, crouchPressed: false, jumpPressed: false, fire: false, ads: false, reloadPressed: false, lean: 0, swap: 0, gear1: false, gear2: false, shopping: false });
+export const emptyInput = (): Input => ({ forward: 0, right: 0, sprint: false, crouch: false, crouchPressed: false, jumpPressed: false, fire: false, ads: false, reloadPressed: false, lean: 0, swap: 0, dash: false, siphon: false, gear1: false, gear2: false, shopping: false });
 
 export interface Target { spawn: TargetSpawn; x: number; y: number; z: number; px: number; hp: number; dead: number; t: number; }
 
@@ -28,12 +29,12 @@ export type Cause = GunId | GearId;
 // `p` is the index of the player who caused the event.
 export type Ev = { p: number } & (
   | { type: 'shot'; gun: GunId; segs: Seg[]; echo: boolean }
-  | { type: 'hurt'; victim: number; head: boolean; shielded: boolean; decoy: number }
+  | { type: 'hurt'; victim: number; head: boolean; shielded: boolean; decoy: number; drained: boolean }
   | { type: 'kill'; head: boolean; victim: number; with: Cause; points: number }
   | { type: 'boom'; kind: Boom; at: Vec }
   | { type: 'shieldBreak'; victim: number }
   | { type: 'land'; speed: number } | { type: 'reload'; gun: GunId }
-  | { type: 'jump' | 'slide' | 'mantle' | 'dry' | 'spawn' | 'win' | 'swap' | 'charge' | 'overheat' | 'pin' | 'throw' | 'grapple' | 'place' | 'bouncepad' | 'plate' | 'pickup' | 'catch' });
+  | { type: 'jump' | 'dash' | 'siphon' | 'slide' | 'mantle' | 'dry' | 'spawn' | 'win' | 'swap' | 'charge' | 'overheat' | 'pin' | 'throw' | 'grapple' | 'place' | 'bouncepad' | 'plate' | 'pickup' | 'catch' });
 
 export type ProjKind = 'nail' | 'sticky' | 'disc' | 'frag' | 'flash' | 'smoke' | 'molotov' | 'hole' | 'impulse' | 'swap' | 'knife';
 let nextId = 1;
@@ -61,6 +62,7 @@ export function createPlayer(id: number, name: string, x: number, z: number) {
     reloading: 0, cooldown: 0, ads: 0, shotIndex: 0, sinceShot: 99,
     trigger: false, fireBuf: 0, burstLeft: 0, charge: 0, heat: 0, locked: 0, discOut: false, swapT: 0, adsHeld: false,
     gear: [null, null] as ({ id: GearId; n: number } | null)[], gearHeld: [false, false], cook: -1, cookT: 0,
+    dashT: 0, dashCd: 0, dashX: 0, dashZ: 0, siphonT: 0, siphonCd: 0,
     grapple: null as Vec | null, grappleT: 0, plate: false, blind: 0,
     health: VITALS.health, shield: VITALS.shield, sinceHurt: 99, lean: 0,
     dead: 0, lastAttacker: -1,
@@ -190,6 +192,16 @@ function move(w: State, s: Player, inp: Input, dt: number) {
     }
   }
 
+  if (inp.dash && s.dashCd <= 0) {
+    s.dashT = DASH.time; s.dashCd = DASH.cool;
+    [s.dashX, s.dashZ] = wl > 0 ? [wx, wz] : [-sin, -cos]; // the way you're moving, or straight ahead
+    s.sliding = false; s.grapple = null; s.sprintOut = 0;
+    if (!inp.crouch && !overlaps(s.x, s.y, s.z, MOVE.standHeight)) s.crouched = false;
+    w.events.push({ p: s.id, type: 'dash' });
+  }
+  const dashing = s.dashT > 0;
+  s.dashT = Math.max(0, s.dashT - dt);
+
   s.slideCd -= dt;
   s.jumpBuf = inp.jumpPressed ? MOVE.jumpBuffer : s.jumpBuf - dt;
   s.coyote = s.grounded ? MOVE.coyote : s.coyote - dt;
@@ -222,7 +234,10 @@ function move(w: State, s: Player, inp: Input, dt: number) {
     w.events.push({ p: s.id, type: 'jump' });
   }
 
-  if (s.grounded) {
+  if (dashing) {
+    const v = s.dashT > 0 ? DASH.speed : DASH.after;
+    s.vx = s.dashX * v; s.vz = s.dashZ * v; s.vy = Math.max(0, s.vy);
+  } else if (s.grounded) {
     if (s.sliding) {
       const ns = Math.max(0, speed - MOVE.slideFriction * dt);
       let dx = s.vx / (speed || 1), dz = s.vz / (speed || 1);
@@ -252,12 +267,12 @@ function move(w: State, s: Player, inp: Input, dt: number) {
   }
 
   const sp = Math.hypot(s.vx, s.vz);
-  if (sp > MOVE.maxSpeed && !s.grapple) { s.vx *= MOVE.maxSpeed / sp; s.vz *= MOVE.maxSpeed / sp; }
+  if (sp > MOVE.maxSpeed && !s.grapple && !dashing) { s.vx *= MOVE.maxSpeed / sp; s.vz *= MOVE.maxSpeed / sp; }
 
   moveHorizontal(s, 0, s.vx * dt);
   moveHorizontal(s, 2, s.vz * dt);
 
-  if (!s.grapple) s.vy -= MOVE.gravity * dt;
+  if (!s.grapple && !dashing) s.vy -= MOVE.gravity * dt;
   const ny = s.y + s.vy * dt;
   const wasGrounded = s.grounded;
   s.grounded = false;
@@ -313,18 +328,20 @@ const alive = (b: Body) => b.dead <= 0;
 function hurt(w: State, by: Player, v: Body, amount: number, head: boolean, cause: Cause) {
   if (!alive(v) || amount <= 0 || w.over > 0 || w.ghost) return;
   if (isTarget(v)) {
-    w.events.push({ p: by.id, type: 'hurt', victim: -1, head, shielded: false, decoy: -1 });
+    w.events.push({ p: by.id, type: 'hurt', victim: -1, head, shielded: false, decoy: -1, drained: false });
     v.hp -= amount;
     if (v.hp <= 0) { v.dead = TARGET.respawn; by.kills++; w.events.push({ p: by.id, type: 'kill', head, victim: -1, with: cause, points: 0 }); }
     return;
   }
   if (v.decoyOf >= 0) {
-    w.events.push({ p: by.id, type: 'hurt', victim: -1, head, shielded: false, decoy: v.id });
+    w.events.push({ p: by.id, type: 'hurt', victim: -1, head, shielded: false, decoy: v.id, drained: false });
     v.health -= amount;
     if (v.health <= 0) { v.dead = 1; v.life = 0; }
     return;
   }
-  w.events.push({ p: by.id, type: 'hurt', victim: v.id, head, shielded: v.shield > 0, decoy: -1 });
+  const drained = by.siphonT > 0 && by !== v && alive(by);
+  w.events.push({ p: by.id, type: 'hurt', victim: v.id, head, shielded: v.shield > 0, decoy: -1, drained });
+  if (drained) by.shield = Math.max(by.shield, Math.min(SIPHON.max, by.shield + Math.min(amount, v.health + v.shield) * SIPHON.share));
   v.sinceHurt = 0;
   if (by !== v) v.lastAttacker = by.id;
   const absorbed = Math.min(v.shield, amount);
@@ -335,7 +352,7 @@ function hurt(w: State, by: Player, v: Body, amount: number, head: boolean, caus
   v.health = 0; v.dead = VITALS.respawn; v.deaths++; v.points += ECON.death; v.grapple = null; v.cook = -1;
   let points = 0;
   if (by !== v) {
-    by.kills++;
+    by.kills++; by.dashCd = 0;
     points = ECON.kill + (head ? ECON.head : 0) + (v.slots.some(g => g && gunInfo(g).tier === 3) ? ECON.bounty : 0);
     by.points += points;
   }
@@ -862,10 +879,12 @@ export function look(s: Player, dYaw: number, dPitch: number) {
   s.pitch = Math.max(-1.54, Math.min(1.54, s.pitch + dPitch));
 }
 
-function vitals(s: Player, inp: Input, dt: number) {
+function vitals(w: State, s: Player, inp: Input, dt: number) {
   const target = s.sliding || s.mantle > 0 ? 0 : inp.lean;
   s.lean += Math.sign(target - s.lean) * Math.min(Math.abs(target - s.lean), dt / LEAN.time);
   s.sinceHurt += dt;
+  s.dashCd = Math.max(0, s.dashCd - dt); s.siphonCd = Math.max(0, s.siphonCd - dt); s.siphonT = Math.max(0, s.siphonT - dt);
+  if (inp.siphon && s.siphonCd <= 0) { s.siphonT = SIPHON.time; s.siphonCd = SIPHON.cool; w.events.push({ p: s.id, type: 'siphon' }); }
   if (s.sinceHurt < VITALS.regenDelay) return;
   if (s.health < VITALS.health) s.health = Math.min(VITALS.health, s.health + VITALS.healthRate * dt);
   else if (s.shield < VITALS.shield) s.shield = Math.min(VITALS.shield, s.shield + VITALS.shieldRate * dt);
@@ -934,7 +953,7 @@ export function stepPlayer(w: State, s: Player, inp: Input) {
   gear(w, s, inp, TICK);
   if (inp.seen !== undefined && !w.ghost) asSeenAt(w, s, inp.seen, () => weapon(w, s, inp, TICK));
   else weapon(w, s, inp, TICK);
-  vitals(s, inp, TICK);
+  vitals(w, s, inp, TICK);
 }
 
 /** One entry per player, in the same order as w.players. A guest may have sent none, or several to catch up. */

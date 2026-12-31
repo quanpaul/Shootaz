@@ -1,6 +1,6 @@
 # Shootaz handoff
 
-Written 30 Dec 2026, updated the same day after Prototype 12.
+Written 30 Dec 2026, updated the same day after Prototype 13 (written 31 Dec).
 
 ## The goal
 A browser first-person shooter where movement, aim and gunplay are the main draw. Easy to pick up, fast but not overwhelming, and shared with friends and colleagues by link.
@@ -18,6 +18,7 @@ A browser first-person shooter where movement, aim and gunplay are the main draw
 ## What's in the game
 - Sprint, crouch, slide, slide-hop, air strafing, mantle, Q / E lean
 - 100 health + 50 shield, both recover automatically
+- Two abilities for everyone: **Dash** (F, 5 s cooldown, a kill refunds it) and **Siphon** (X, 3 s, 35% of damage dealt comes back as shield, up to 100). They stretched even bot duels by about 40% (1.3 to 1.75 s average)
 - Free-for-all vs 1 to 5 bots (Easy / Normal / Hard), on Courtyard, Blockhouse or The Crown, plus two 1v1 maps, Three Lanes and High Ground (or a random one each match); the original test yard is now only the target range
 - Menu with tabs along the top: Play (or Lobby), Friends, Controls, Video, Sound, Progress. Matches can be left; online, everyone returns to the lobby after a match and the host starts the next one
 - Video tab has a speed test and a Surfaces choice: Plain (default) or Textured, one generated picture on the same single map mesh
@@ -65,6 +66,7 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 - **VX-9:** owner wanted a slower fire rate with more damage per shot. Kill time was kept about the same.
 - **Lean works while sprinting** (owner's request), but not while sliding.
 - **Multiplayer by direct browser connection, not a server on the owner's laptop:** nothing to install, no router setup, free. The host's game is the authority. Guests predict their own movement and shots, see others 83 ms in the past, and their shots are judged by what was on their screen (up to 0.4 s back).
+- **Abilities instead of gun changes:** the owner wanted longer, more survivable fights without touching the guns. Guns switch with 1, 2 (either number row or pad) and the wheel; second equipment slot is T.
 - **1v1 maps:** owner picked Three Lanes and High Ground from the drafts in `design/duels.js`.
 - **Performance beats looks:** owner is happy to simplify models and graphics for speed.
 - **Sprint-aim slowdown:** keep for now, might go later.

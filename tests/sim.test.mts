@@ -158,3 +158,19 @@ test('players on other computers move only when their inputs arrive', () => {
   const one = Math.hypot(g.x - x, g.z - z), before = [g.x, g.z]; step(w, [emptyInput(), [go, go]]);
   assert.ok(one > 0.5 && Math.hypot(g.x - before[0], g.z - before[1]) > 0.08);
 });
+
+test('dash: a quick burst that stops at walls, and a kill makes it ready again', () => {
+  const a = arena(20); a.inp[0].dash = true; a.inp[0].right = 1; const x = a.me.x; a.run(1 / 120); a.inp[0].dash = false; a.inp[0].right = 0; a.run(0.3);
+  const went = a.me.x - x; assert.ok(went > 3 && went < 6, `went ${went.toFixed(1)} m`); assert.ok(a.me.dashCd > 4);
+  a.inp[0].dash = true; const y = a.me.x; a.run(0.2); assert.ok(Math.abs(a.me.x - y) < 1, 'still cooling down'); a.inp[0].dash = false;
+  a.put(a.me, 0, 20); a.put(a.foe, 0, 14); a.foe.health = 1; a.foe.shield = 0; a.me.pitch = -0.09; a.me.vx = 0; a.inp[0].fire = true; a.run(0.1);
+  assert.equal(a.foe.deaths, 1); assert.equal(a.me.dashCd, 0);
+  const b = arena(20); b.put(b.me, 28, 0); b.me.yaw = -Math.PI / 2; b.inp[0].dash = true; b.run(0.4); assert.ok(b.me.x < 29, `x ${b.me.x}`);
+});
+test('siphon turns damage into shield, and only while it lasts', () => {
+  const a = arena(6); a.me.shield = 0; a.me.sinceHurt = 0; a.me.pitch = -0.09; a.foe.health = 1000;
+  a.inp[0].siphon = true; a.run(1 / 120); a.inp[0].siphon = false; a.inp[0].fire = true; a.me.ads = 1; a.inp[0].ads = true; a.run(0.05);
+  assert.ok(Math.abs(a.me.shield - 20 * 0.35) < 0.01, `shield ${a.me.shield}`);
+  a.run(1, () => { a.me.pitch = -0.09 - a.me.recoilPitch; a.me.yaw = -a.me.recoilYaw; }); assert.ok(a.me.shield > 50 && a.me.shield <= 100);
+  a.inp[0].fire = false; a.run(2.5); assert.equal(a.me.siphonT, 0); assert.ok(a.me.siphonCd > 9);
+});

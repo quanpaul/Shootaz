@@ -201,6 +201,7 @@ export function createView(canvas: HTMLCanvasElement) {
   const tracers = Array.from({ length: 64 }, () => ({ a: [0, 0, 0], b: [0, 0, 0], life: 0, max: 1, width: 0, color: 0 }));
   const sparks = Array.from({ length: 48 }, () => ({ x: 0, y: 0, z: 0, life: 0, color: 0 }));
   const booms = Array.from({ length: 10 }, () => ({ x: 0, y: 0, z: 0, life: 0, max: 1, r: 0, color: 0 }));
+  const ghosts = Array.from({ length: 24 }, () => ({ x: 0, y: 0, z: 0, life: 0 })); let gi = 0;
   let ti = 0, si = 0, bi = 0, flashT = 0, kick = 0, clock = 0;
   const muzzle = new THREE.Vector3();
   const LOOK: Partial<Record<GunId, [number, number, number]>> = { // colour, width, seconds on screen
@@ -224,6 +225,11 @@ export function createView(canvas: HTMLCanvasElement) {
       p.x = s.to[0]; p.y = s.to[1]; p.z = s.to[2]; p.life = 0.12; p.color = s.hit === 'world' ? 0xffe9a8 : 0xffffff;
     }
     if (mine) { flashT = 0.035; kick = Math.min(1, kick + 0.35 + gunInfo(id).kick * 0.3); flash.rotation.z = Math.random() * 6; }
+  }
+  /** Siphon: a green strand from whoever was hit to whoever is draining them. */
+  function strand(from: Vec, to: Vec) {
+    const t = tracers[ti++ % tracers.length];
+    t.a = from; t.b = to; t.life = t.max = 0.16; t.width = 0.05; t.color = 0x4dffa0;
   }
   const BOOM: Record<Boom, [number, number, number]> = { // colour, size, seconds
     frag: [0xffa040, 3.4, 0.28], sticky: [0xff7a3a, 2.6, 0.25], flash: [0xffffff, 1.4, 0.12], smoke: [0xc8ccd2, 1, 0.2],
@@ -281,6 +287,19 @@ export function createView(canvas: HTMLCanvasElement) {
       }
     }
     for (; nWalls < walls.length; nWalls++) walls[nWalls].visible = false;
+    for (const p of [...w.players, ...w.decoys]) {
+      if (p.dead > 0 || p.gone) continue;
+      const mine = p.id === me;
+      if (p.siphonT > 0 && !mine) for (let i = 0; i < 9; i++) { // sparks circling anyone who is siphoning
+        const a = clock * 7 + i * 0.7, h = (i / 9 + clock * 0.9) % 1;
+        spin(a, a, 0); put(fxBox, p.x + Math.cos(a) * 0.55, p.y + 0.1 + h * 1.7, p.z + Math.sin(a) * 0.55, 0.09, 0.09, 0.09, 0x4dffa0);
+      }
+      if (p.dashT > 0 && !mine) for (let i = 1; i < 5; i++) { // a short trail behind a dash
+        const g = ghosts[gi++ % ghosts.length]; g.x = p.x; g.y = p.y + i * 0.36; g.z = p.z; g.life = 0.22; break;
+      }
+    }
+    upright();
+    for (const g of ghosts) if (g.life > 0) { const k = g.life / 0.22; put(fxBox, g.x, 0.9 + g.y - 0.36, g.z, 0.5 * k, 1.3 * k, 0.4 * k, 0xbfe6ff); g.life -= dt; }
     for (const p of w.players) if (p.grapple) line([p.x, p.y + 1.1, p.z], p.grapple, 0.03, 0x2b2f36);
     for (const f of [fxBox, fxBall]) {
       f.visible = f.count > 0;
@@ -309,7 +328,7 @@ export function createView(canvas: HTMLCanvasElement) {
     if (s.grounded && s.mantle <= 0 && Math.abs(rise) > 0.05 && Math.abs(rise) < 0.7) stairs -= rise;
     stairs = Math.max(-0.7, Math.min(0.7, stairs * Math.exp(-13 * dt)));
     roll += ((s.sliding ? 0.045 : 0) - roll) * ease(10);
-    fovKick += ((s.sliding ? 7 : s.sprinting ? 4 : 0) - fovKick) * ease(9);
+    fovKick += ((s.dashT > 0 ? 16 : s.sliding ? 7 : s.sprinting ? 4 : 0) - fovKick) * ease(s.dashT > 0 ? 22 : 9);
     if (s.grounded && !s.sliding && speed > 1) bobT += dt * speed * 1.5;
     const bobAmt = s.grounded && !s.sliding ? Math.min(1, speed / 7) * (1 - s.ads * 0.9) : 0;
 
@@ -383,5 +402,5 @@ export function createView(canvas: HTMLCanvasElement) {
     return { average: each.reduce((a, b) => a + b, 0) / each.length, slow: each[Math.floor(each.length * 0.99)] };
   }
 
-  return { showGun: (v: boolean) => { showGun = v; }, setMap, setDetail, speedTest, gpu: () => gpuMs, setMe: (id: number) => { me = id; }, frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
+  return { strand, showGun: (v: boolean) => { showGun = v; }, setMap, setDetail, speedTest, gpu: () => gpuMs, setMe: (id: number) => { me = id; }, frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
 }

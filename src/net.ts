@@ -5,7 +5,7 @@ import { buy, createPlayer, emptyInput, removePlayer, addPlayer, rebuild, stepPl
 import type { Skill, GearId, GunId } from './config';
 import type { MapId } from './world';
 
-const VERSION = 12;            // both sides must run the same build
+const VERSION = 13;            // both sides must run the same build
 const SEND_EVERY = 3;          // host sends 40 snapshots a second
 const DELAY = 10;              // guests see others this many ticks (83 ms) in the past, so movement stays smooth
 const PREFIX = 'shootaz-game-';
@@ -21,7 +21,7 @@ interface Hooks {
   people(): void;                                                  // host: someone joined or left
 }
 interface Guest { conn: DataConnection; id: number; name: string; queue: Map<number, Input>; next: number; ready: boolean; heard: number; ping: number; stamp: number; }
-type Pose = [id: number, x: number, y: number, z: number, yaw: number, pitch: number, crouched: number, lean: number, dead: number, gun: GunId, kills: number, deaths: number, grapple: Proj['x'][] | 0, gone: number];
+type Pose = [id: number, x: number, y: number, z: number, yaw: number, pitch: number, crouched: number, lean: number, dead: number, gun: GunId, kills: number, deaths: number, grapple: Proj['x'][] | 0, gone: number, siphon: number, dash: number];
 interface Snap { t: number; p: Pose[]; q: [number, Proj['kind'], number, number, number, number, number, number, number, number][]; d: Pose[]; }
 
 export const net = {
@@ -129,7 +129,7 @@ export function guestInputs(id: number): Input[] {
   if (!g.queue.size && !out.length) g.ready = false;
   return out;
 }
-const pose = (p: Player): Pose => [p.id, p.x, p.y, p.z, p.yaw, p.pitch, +p.crouched, p.lean, Math.min(p.dead, 99), p.slots[p.cur] ?? 'vx9', p.kills, p.deaths, p.grapple ?? 0, +p.gone];
+const pose = (p: Player): Pose => [p.id, p.x, p.y, p.z, p.yaw, p.pitch, +p.crouched, p.lean, Math.min(p.dead, 99), p.slots[p.cur] ?? 'vx9', p.kills, p.deaths, p.grapple ?? 0, +p.gone, +(p.siphonT > 0), +(p.dashT > 0)];
 const SKIP = new Set(['id', 'name', 'px', 'py', 'pz', 'yaw', 'pitch', 'recoilPitch', 'recoilYaw', 'decoyOf', 'life', 'gone']);
 const OWN = Object.keys(createPlayer(0, '', 0, 0)).filter(k => !SKIP.has(k)) as (keyof Player)[];
 
@@ -195,7 +195,7 @@ export function join(h: Hooks, code: string, name: string, world: () => State) {
 }
 
 // Things a guest already saw and heard the moment they pressed the button.
-const PREDICTED = new Set(['jump', 'slide', 'mantle', 'land', 'reload', 'dry', 'swap', 'charge', 'overheat', 'pin', 'throw', 'grapple']);
+const PREDICTED = new Set(['jump', 'slide', 'mantle', 'land', 'reload', 'dry', 'swap', 'charge', 'overheat', 'pin', 'throw', 'grapple', 'dash', 'siphon']);
 function snapshot(w: State, m: any) {
   for (const e of m.e as Ev[]) {
     const mine = e.p === net.id;
@@ -262,7 +262,7 @@ export function guestFrame(w: State, dt: number) {
     const far = Math.hypot(y[1] - x[1], y[3] - x[3]) > 3, g = far ? 1 : f, mix = (i: 1 | 2 | 3 | 5 | 7) => x[i] + (y[i] - x[i]) * g;
     p.px = p.x = mix(1); p.py = p.y = mix(2); p.pz = p.z = mix(3);
     p.yaw = x[4] + Math.atan2(Math.sin(y[4] - x[4]), Math.cos(y[4] - x[4])) * g; p.pitch = mix(5);
-    p.crouched = !!y[6]; p.lean = mix(7); p.dead = y[8]; p.slots = [y[9], null]; p.cur = 0; p.grapple = (y[12] || null) as Player['grapple'];
+    p.crouched = !!y[6]; p.lean = mix(7); p.dead = y[8]; p.slots = [y[9], null]; p.cur = 0; p.grapple = (y[12] || null) as Player['grapple']; p.siphonT = y[14]; p.dashT = y[15];
   };
   for (const y of b.p) if (y[0] !== net.id && w.players[y[0]]) place(w.players[y[0]], a.p.find(q => q[0] === y[0]) ?? y, y);
   w.decoys = b.d.map(y => {
@@ -277,7 +277,7 @@ export function guestFrame(w: State, dt: number) {
 }
 
 // ---------------------------------------------------------------- inputs on the wire
-const FLAGS = ['sprint', 'crouch', 'crouchPressed', 'jumpPressed', 'fire', 'ads', 'reloadPressed', 'gear1', 'gear2', 'shopping'] as const;
+const FLAGS = ['sprint', 'crouch', 'crouchPressed', 'jumpPressed', 'fire', 'ads', 'reloadPressed', 'gear1', 'gear2', 'shopping', 'dash', 'siphon'] as const;
 const pack = (s: number, i: Input) => [s, i.forward, i.right, FLAGS.reduce((n, k, b) => n | (i[k] ? 1 << b : 0), 0), i.lean, i.swap, ...i.aim!, i.seen];
 function unpack(a: number[]): Input {
   const n = a.map(v => Number.isFinite(v) ? v : 0), i = emptyInput(), clamp = (v: number) => Math.max(-1, Math.min(1, v));

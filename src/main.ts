@@ -1,4 +1,4 @@
-import { BRANCHES, gearInfo, gunInfo, TICK, VITALS, type GearId, type GunId, type Skill } from './config';
+import { BRANCHES, DASH, gearInfo, gunInfo, SIPHON, TICK, VITALS, type GearId, type GunId, type Skill } from './config';
 import { buy, canBuy, clear, createPlayer, createState, emptyInput, eyeHeight, eyePos, gunId, gunOf, height, killLimit, look, needs, priceOf, step, type Ev, type State } from './sim';
 import { createBot, updateBot, type Bot } from './bots';
 import { createView } from './view';
@@ -85,16 +85,21 @@ hitFx.value = String(settings.hitFx);
 hitFx.onchange = () => { settings.hitFx = +hitFx.value; save(); initAudio(settings.vol); sfx.hit(settings.hitFx); }; // preview
 
 // ---- key bindings ----
-const ACTIONS = { forward: 'Forward', back: 'Back', left: 'Left', right: 'Right', jump: 'Jump / mantle', sprint: 'Sprint', crouch: 'Crouch / slide', reload: 'Reload', leanLeft: 'Lean left (hold)', leanRight: 'Lean right (hold)', shop: 'Shop', gear1: 'Equipment 1', gear2: 'Equipment 2', swap: 'Switch gun', gun1: 'Gun 1', gun2: 'Gun 2' };
+const ACTIONS = { forward: 'Forward', back: 'Back', left: 'Left', right: 'Right', jump: 'Jump / mantle', sprint: 'Sprint', crouch: 'Crouch / slide', reload: 'Reload', leanLeft: 'Lean left (hold)', leanRight: 'Lean right (hold)', shop: 'Shop', gear1: 'Equipment 1', gear2: 'Equipment 2', dash: 'Dash', siphon: 'Siphon', gun1: 'Gun 1', gun2: 'Gun 2' };
 type Action = keyof typeof ACTIONS;
-const DEFAULTS: Record<Action, string[]> = { forward: ['KeyW'], back: ['KeyS'], left: ['KeyA'], right: ['KeyD'], jump: ['Space'], sprint: ['ShiftLeft', 'ShiftRight'], crouch: ['KeyC', 'ControlLeft'], reload: ['KeyR'], leanLeft: ['KeyQ'], leanRight: ['KeyE'], shop: ['KeyB'], gear1: ['KeyG'], gear2: ['KeyF'], swap: ['KeyX'], gun1: ['Digit1'], gun2: ['Digit2'] };
+const DEFAULTS: Record<Action, string[]> = { forward: ['KeyW'], back: ['KeyS'], left: ['KeyA'], right: ['KeyD'], jump: ['Space'], sprint: ['ShiftLeft', 'ShiftRight'], crouch: ['KeyC', 'ControlLeft'], reload: ['KeyR'], leanLeft: ['KeyQ'], leanRight: ['KeyE'], shop: ['KeyB'], gear1: ['KeyG'], gear2: ['KeyT'], dash: ['KeyF'], siphon: ['KeyX'], gun1: ['Digit1', 'Numpad1'], gun2: ['Digit2', 'Numpad2'] };
 const binds = structuredClone(DEFAULTS);
 try {
   const saved = JSON.parse(localStorage.getItem('shootaz-binds') ?? '{}');
   for (const a of Object.keys(DEFAULTS) as Action[]) if (saved[a]) binds[a] = saved[a];
+  // keys saved before Dash and Siphon existed: free up F and X for them
+  if (saved.forward && !saved.dash) {
+    for (const a of Object.keys(DEFAULTS) as Action[]) if (a !== 'dash' && a !== 'siphon' && binds[a].some(c => c === 'KeyF' || c === 'KeyX')) binds[a] = [...DEFAULTS[a]];
+    binds.gun1 = [...DEFAULTS.gun1]; binds.gun2 = [...DEFAULTS.gun2];
+  }
 } catch { /* storage unavailable */ }
 let rebinding: Action | null = null;
-const keyName = (c: string) => c.replace(/^Key|^Digit/, '');
+const keyName = (c: string) => c.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num ');
 function drawBinds() {
   const root = $('binds'); root.textContent = '';
   for (const a of Object.keys(ACTIONS) as Action[]) {
@@ -367,7 +372,8 @@ function padGame() {
   const aiming = pad.held('lt');
   if (!aiming) padLean = 0;
   if (pad.pressed('l3')) { if (aiming) padLean = padLean === -1 ? 0 : -1; else { padSprint = true; padCrouch = false; } }
-  if (pad.pressed('r3') && aiming) padLean = padLean === 1 ? 0 : 1;
+  if (pad.pressed('r3')) { if (aiming) padLean = padLean === 1 ? 0 : 1; else queued.add('dash'); }
+  if (pad.pressed('down') || pad.pressed('left') || pad.pressed('right')) queued.add('siphon');
   if (pad.moveY > -0.4) padSprint = false;
 }
 
@@ -426,7 +432,8 @@ function readInput() {
   input.fire = !quiet && (mouse[0] || fireQ || (p && pad.held('rt')));
   input.ads = !quiet && (mouse[2] || (p && pad.held('lt')));
   input.lean = +held('leanRight') - +held('leanLeft') || (p ? padLean : 0);
-  input.swap = queued.has('gun1') ? 1 : queued.has('gun2') ? 2 : queued.has('swap') ? 3 : swapQ;
+  input.swap = queued.has('gun1') ? 1 : queued.has('gun2') ? 2 : swapQ;
+  input.dash = !quiet && queued.has('dash'); input.siphon = !quiet && queued.has('siphon');
   input.gear1 = !quiet && (held('gear1') || queued.has('gear1') || (p && pad.held('lb')));
   input.gear2 = !quiet && (held('gear2') || queued.has('gear2') || (p && pad.held('rb')));
   input.shopping = shopOpen;
@@ -462,7 +469,8 @@ function handleEvent(e: Ev) {
     }
   } else if (e.type === 'hurt') {
     if (e.victim === me.id) { hurtT = 0.5; attacker = mine ? -1 : e.p; sfx.hurt(e.shielded); rumble(0.5, 0.6, 90); }
-    else if (mine) { hitN++; if (e.head) headN++; $('hitm').style.color = e.head ? '#ffd257' : e.shielded ? '#6fd8ff' : '#fff'; }
+    else if (mine) { hitN++; if (e.head) headN++; if (e.drained) { sfx.drain(); const v = world.players[e.victim]; if (v) view.strand([v.x, v.y + 1.1, v.z], [me.x, me.y + 1.1, me.z]); } $('hitm').style.color = e.drained && !e.head ? '#4dffa0' : e.head ? '#ffd257' : e.shielded ? '#6fd8ff' : '#fff'; }
+    if (e.drained && !mine && e.victim !== me.id) { const v = world.players[e.victim]; view.strand([v.x, v.y + 1.1, v.z], [who.x, who.y + 1.1, who.z]); }
     if ((e.victim >= 0 && e.victim !== me.id) || e.decoy >= 0) view.flashActor(e.decoy >= 0 ? e.decoy : e.victim, e.shielded);
   } else if (e.type === 'boom') {
     const d = far(e.at);
@@ -471,10 +479,11 @@ function handleEvent(e: Ev) {
   } else if (e.type === 'kill') {
     if (e.victim >= 0) addKill(e.p, e.victim, e.head, e.with);
     if (mine && e.victim !== me.id) {
-      hitT = 0.25; $('hitm').style.color = '#ff4b3e';
+      hitT = 0.25; $('hitm').style.color = '#ff4b3e'; sfx.dashReady();
       feed((e.head ? 'HEADSHOT' : 'DOWN') + (e.victim >= 0 ? `  ${world.players[e.victim].name}  +${e.points}` : ''));
     } else if (e.victim === me.id) feed(mine ? 'That one was on you' : `${who.name} took you down`, 2.4);
   } else if (e.type === 'shieldBreak') { if (mine || e.victim === me.id) sfx.shieldBreak(); }
+  else if ((e.type === 'dash' || e.type === 'siphon') && !mine) { if (far([who.x, who.y, who.z]) < 14) sfx[e.type](); }
   else if (mine) {
     if (e.type === 'land') { sfx.land(e.speed); view.land(e.speed); }
     else if (e.type === 'spawn') { hurtT = 0; padCrouch = padSprint = false; }
@@ -514,6 +523,16 @@ function perf(ms: number) {
 const GUN_IDS = BRANCHES.flatMap(b => b.guns);
 const shownOpacity: Record<string, string> = {};
 function setOpacity(id: string, v: number) { const t = v.toFixed(2); if (shownOpacity[id] !== t) { shownOpacity[id] = t; $<HTMLElement>(id).style.opacity = t; } }
+const abilityWas: Record<string, string> = {};
+function drawAbility(id: 'dash' | 'siphon', left: number, cool: number, active: boolean) {
+  const key = pad.active ? (id === 'dash' ? pad.label('r3') : 'D-pad') : keyName(binds[id][0] ?? '?');
+  const state = active ? 'on' : left > 0 ? 'wait' : 'ready', fill = Math.round(100 * (1 - left / cool)), was = state + fill + key;
+  if (abilityWas[id] === was) return;
+  abilityWas[id] = was;
+  const el = $(id + 'Hud'); el.dataset.s = state;
+  el.querySelector('b')!.textContent = key; el.querySelector('i')!.textContent = left > 0 && !active ? String(Math.ceil(left)) : '';
+  el.style.setProperty('--fill', fill + '%');
+}
 const cross = Array.from($('cross').children) as HTMLElement[];
 let last = performance.now(), acc = 0, hudCache = '';
 function advance(dt: number) {
@@ -598,7 +617,7 @@ function loop(now: number) {
     c.style.left = `${horiz ? dir * gap - 4 : -1}px`; c.style.top = `${horiz ? -1 : dir * gap - 4}px`;
     c.style.opacity = show;
   });
-  $<HTMLElement>('sbar').style.width = `${100 * s.shield / (s.plate ? VITALS.shield * 2 : VITALS.shield)}%`;
+  $<HTMLElement>('sbar').style.width = `${100 * s.shield / Math.max(s.plate ? VITALS.shield * 2 : VITALS.shield, s.shield > VITALS.shield ? SIPHON.max : 0)}%`;
   $<HTMLElement>('hbar').style.width = `${100 * s.health / VITALS.health}%`;
   const acc100 = s.shots ? Math.round(100 * s.hits / s.shots) : 0;
   const called = (p: { id: number; name: string }) => p.id === s.id ? 'You' : p.name;
@@ -611,12 +630,14 @@ function loop(now: number) {
   const inSmoke = world.zones.some(z => z.kind === 'smoke' && z.t < 10.7 && z.t > 0.5 && Math.hypot(e[0] - z.x, e[1] - z.y, e[2] - z.z) < z.r * 0.95);
   setOpacity('smoke', inSmoke ? 0.94 : 0);
   setOpacity('blind', Math.min(1, s.blind * 1.4));
+  setOpacity('siphonFx', s.siphonT > 0 && s.dead <= 0 ? 0.38 + 0.14 * Math.sin(now / 90) : 0);
+  drawAbility('dash', s.dashCd, DASH.cool, false); drawAbility('siphon', s.siphonCd, SIPHON.cool, s.siphonT > 0);
   setOpacity('scope', g.scope && s.ads > 0.85 && s.dead <= 0 ? 1 : 0);
   const gauge = g.heat ? s.heat : g.charge ? s.charge / g.charge : 0;
   setOpacity('gauge', gauge > 0 ? 1 : 0);
   if (gauge > 0) { $<HTMLElement>('gaugeBar').style.width = `${100 * gauge}%`; $<HTMLElement>('gaugeBar').style.background = s.locked > 0 ? '#ff4b3e' : g.heat ? '#ff9a4a' : '#7fe0ff'; }
 
-  const other = s.slots[1 - s.cur];
+  const other = s.slots.map((q, i) => q && s.slots[1] ? `${i + 1}  ${gunInfo(q).name}${i === s.cur ? '  ◂' : ''}` : '').join('\n').trim();
   const count = g.heat ? (s.locked > 0 ? 'HOT' : '∞') : g.special === 'disc' ? (s.discOut ? '··' : '1') : s.reloading > 0 ? '··' : String(s.ammo[s.cur]);
   // point at the shop only when there is something new to afford
   const afford = !shopOpen && !world.range && canBuy(world, s) && GUN_IDS.some(id => !s.owned.includes(id) && revealed(id) && !needs(world, s, id) && s.points >= priceOf(world, id));
@@ -626,7 +647,7 @@ function loop(now: number) {
     hudCache = hud;
     $('count').textContent = count;
     $('gunName').textContent = g.name + (g.mag > 1 ? ` / ${g.mag}` : '');
-    $('other').textContent = other ? gunInfo(other).name : '';
+    $('other').textContent = other;
     $('gearHud').textContent = gear;
     $('points').textContent = world.range ? `${label('shop')}: try any gun you have found` : `${s.points} points${afford ? `  ·  ${label('shop')} to buy` : ''}`;
     $('points').className = afford ? 'hud lit' : 'hud';

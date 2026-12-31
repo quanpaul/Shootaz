@@ -97,6 +97,9 @@ export const ECON = {
   kill: 100, head: 25, death: 10, bounty: 50, // bounty: victim was carrying a showpiece
   calm: 3,                                 // seconds without shooting or being hit before you can buy
 };
+// Abilities everyone has.
+export const DASH = { speed: 23, time: 0.17, after: 9.5, cool: 5 };        // a kill makes it ready again at once
+export const SIPHON = { time: 3, share: 0.35, cool: 14, max: 100 };        // share of damage dealt that comes back as shield, up to max
 export const NADE = {
   throwSpeed: 18, gravity: 18, fuse: 2.4,
   fragDamage: 165, fragRadius: 6.5, stickyRadius: 4.2, impulse: 13, impulseRadius: 6,
@@ -119,8 +122,9 @@ export const MATCH = { killsToWin: 20, duelKills: 10, restart: 7 };
 // error: aim wobble in degrees at 14 m (it grows up close, so distance doesn't make bots deadlier).
 // lag: seconds they trail behind a moving target, which is what makes strafing work against them.
 export const SKILL = {
-  easy:   { reaction: 0.7,  error: 6,   lag: 0.1, turn: 3.2, strafe: 0.3,  head: 0,    jump: 0,   recoil: 0.3,  burst: 0.35 },
-  normal: { reaction: 0.45, error: 3.6, lag: 0.085, turn: 5,  strafe: 0.75, head: 0.06, jump: 0.1, recoil: 0.7,  burst: 0.45 },
-  hard:   { reaction: 0.25, error: 1.7, lag: 0.035, turn: 9,  strafe: 1,    head: 0.25, jump: 0.3, recoil: 0.95, burst: 0.9 },
+  // wits: how often they use Dash and Siphon well
+  easy:   { wits: 0.15, reaction: 0.7,  error: 6,   lag: 0.1, turn: 3.2, strafe: 0.3,  head: 0,    jump: 0,   recoil: 0.3,  burst: 0.35 },
+  normal: { wits: 0.45, reaction: 0.45, error: 3.6, lag: 0.085, turn: 5,  strafe: 0.75, head: 0.06, jump: 0.1, recoil: 0.7,  burst: 0.45 },
+  hard:   { wits: 0.9, reaction: 0.25, error: 1.7, lag: 0.035, turn: 9,  strafe: 1,    head: 0.25, jump: 0.3, recoil: 0.95, burst: 0.9 },
 };
 export type Skill = keyof typeof SKILL;
