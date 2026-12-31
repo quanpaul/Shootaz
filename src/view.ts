@@ -17,15 +17,45 @@ function gridTexture() {
   return t;
 }
 
+// The optional nicer surface: worn concrete panels. Same single draw call, only the picture on it changes.
+function panelTexture() {
+  const S = 512, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d')!;
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  g.fillStyle = '#ececec'; g.fillRect(0, 0, S, S);
+  // soft stains, wrapped round the edges so tiles join up
+  for (let i = 0; i < 34; i++) {
+    const x = rnd() * S, y = rnd() * S, r = 30 + rnd() * 110, dark = rnd() < 0.6;
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+      const f = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+      f.addColorStop(0, dark ? 'rgba(70,75,90,.13)' : 'rgba(255,255,255,.22)'); f.addColorStop(1, 'rgba(128,128,128,0)');
+      g.fillStyle = f; g.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+    }
+  }
+  const px = g.getImageData(0, 0, S, S);
+  for (let i = 0; i < px.data.length; i += 4) { const n = (rnd() - 0.5) * 20 - (rnd() < 0.004 ? 45 : 0); px.data[i] += n; px.data[i + 1] += n; px.data[i + 2] += n; }
+  g.putImageData(px, 0, 0);
+  // panel seams: a dark groove with a light lip
+  g.strokeStyle = 'rgba(45,50,62,.75)'; g.lineWidth = 7; g.strokeRect(0, 0, S, S);
+  g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 2.5; g.strokeRect(6, 6, S - 12, S - 12);
+  g.fillStyle = 'rgba(50,55,68,.6)';
+  for (const x of [28, S - 28]) for (const y of [28, S - 28]) { g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill(); }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+
 // Box with UVs in world metres, so the grid reads at a constant scale (helps judge speed).
-function worldBox(w: number, h: number, d: number, color: number) {
+function worldBox(w: number, h: number, d: number, color: number, shade = false) {
   const geo = new THREE.BoxGeometry(w, h, d);
   const uv = geo.attributes.uv, n = geo.attributes.normal;
   const col = new Float32Array(uv.count * 3), c = new THREE.Color(color);
   for (let i = 0; i < uv.count; i++) {
     const sx = Math.abs(n.getX(i)) > 0.5 ? d : w, sy = Math.abs(n.getY(i)) > 0.5 ? d : h;
     uv.setXY(i, uv.getX(i) * sx / 2, uv.getY(i) * sy / 2);
-    col.set([c.r, c.g, c.b], i * 3);
+    // darker towards the ground, like light not quite reaching the corners
+    const k = shade && geo.attributes.position.getY(i) < 0 && Math.abs(n.getY(i)) < 0.5 ? 0.6 : 1;
+    col.set([c.r * k, c.g * k, c.b * k], i * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return geo;
@@ -50,15 +80,21 @@ export function createView(canvas: HTMLCanvasElement) {
   const level = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({ map: grid, vertexColors: true }));
   level.matrixAutoUpdate = false;
   scene.add(level);
-  let shownMap = '';
+  let shownMap = '', detail = false, current: GameMap | null = null, panels: THREE.Texture | null = null;
+  function setDetail(on: boolean) {
+    if (on === detail) return;
+    detail = on;
+    level.material.map = on ? (panels ??= panelTexture()) : grid;
+    if (current) setMap(current);
+  }
   function setMap(map: GameMap) {
-    if (shownMap === map.id) return;
-    shownMap = map.id;
+    if (shownMap === map.id + detail) return;
+    shownMap = map.id + detail; current = map;
     sky.set(map.sky); fog.color.set(map.sky);
     const geos = map.boxes.map((b, i) => {
       // boxes that overlap would flicker where their faces line up, so each is a hair different
       const s = [0, 1, 2].map(a => b.max[a] - b.min[a] + (i % 9) * 0.0016);
-      return worldBox(s[0], s[1], s[2], b.color).translate((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2);
+      return worldBox(s[0], s[1], s[2], b.color, detail && s[1] > 0.4).translate((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2);
     });
     const [x, z, w, d, color] = map.floor;
     geos.push(worldBox(w, 1, d, color).translate(x, -0.5, z));
@@ -311,11 +347,39 @@ export function createView(canvas: HTMLCanvasElement) {
     gun.visible = s.dead <= 0 && !(g.scope && s.ads > 0.85);
 
     renderer.info.autoReset = false; renderer.info.reset();
+    timeStart();
     renderer.clear();
     renderer.render(scene, camera);
     renderer.clearDepth();
     renderer.render(vmScene, vmCam);
+    timeEnd();
   }
 
-  return { setMap, setMe: (id: number) => { me = id; }, frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
+  // Asks the graphics card how long a frame really took, now and then. Not every browser allows it.
+  const gl = renderer.getContext() as WebGL2RenderingContext, ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+  let query: WebGLQuery | null = null, asking = false, skip = 0, gpuMs = 0, testing = false;
+  function timeStart() {
+    if (!ext || testing) return;
+    if (query && !asking && gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
+      if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) { const ms = gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6; gpuMs = gpuMs ? gpuMs + (ms - gpuMs) * 0.2 : ms; }
+      gl.deleteQuery(query); query = null;
+    }
+    if (!query && ++skip % 8 === 0) { query = gl.createQuery(); if (query) { gl.beginQuery(ext.TIME_ELAPSED_EXT, query); asking = true; } }
+  }
+  function timeEnd() { if (asking) { gl.endQuery(ext.TIME_ELAPSED_EXT); asking = false; } }
+
+  /** Draws the scene as fast as possible, ignoring the screen's refresh rate. Returns milliseconds per frame. */
+  function speedTest(w: State, hfov: number, eyeAt: number, ms: number) {
+    const s = w.players[me], keep = [s.yaw, s.pitch], dot = new Uint8Array(4), each: number[] = [];
+    const draw = (n: number) => { s.yaw = n * 0.11; frame(w, 1, 0.001, hfov, eyeAt, 0, 0, 1, [0, 0, 0]); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, dot); };
+    testing = true; s.pitch = 0;
+    for (let i = 0; i < 30; i++) draw(i); // warm up
+    const end = performance.now() + ms;
+    for (let i = 0; performance.now() < end; i++) { const t = performance.now(); draw(i); each.push(performance.now() - t); }
+    [s.yaw, s.pitch] = keep; testing = false;
+    each.sort((a, b) => a - b);
+    return { average: each.reduce((a, b) => a + b, 0) / each.length, slow: each[Math.floor(each.length * 0.99)] };
+  }
+
+  return { setMap, setDetail, speedTest, gpu: () => gpuMs, setMe: (id: number) => { me = id; }, frame, shot, boom, flashActor, resize, land: (v: number) => { landDip = Math.min(0.22, v * 0.014); }, info: renderer.info };
 }

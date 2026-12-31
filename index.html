@@ -75,6 +75,7 @@
   #friends{background:#1a202bcc;border-radius:8px;padding:10px 14px;margin:14px 0;font-size:14px} #friends input{background:#222834;color:#fff;border:1px solid #556;border-radius:4px;padding:7px 9px;font-size:14px;min-width:0;user-select:text}
   #joinRow,#codeRow{display:flex;gap:8px;align-items:center} #joinRow input{flex:1;text-transform:uppercase;letter-spacing:2px} #joinRow button,#codeRow button{width:120px} #roomCode{flex:1;font-size:30px;font-weight:800;letter-spacing:6px;color:#ffd257;user-select:text}
   select:disabled{opacity:.45}
+  #speedOut{white-space:pre-line;user-select:text}
   .keys{font-size:13px;line-height:1.7;opacity:.8}
 </style>
 </head>
@@ -104,7 +105,7 @@
   <div id="guns"></div><h3>Equipment (carry two)</h3><div id="gear"></div>
 </div></div>
 <div id="menu"><div id="panel">
-  <h1>SHOOTAZ</h1><div class="keys">Prototype 10: play with friends</div>
+  <h1>SHOOTAZ</h1><div class="keys">Prototype 11: speed test and textured surfaces</div>
   <button id="play">CLICK TO PLAY</button>
   <label>Mode <select id="mode"><option value="match">Deathmatch vs bots</option><option value="range">Target range</option></select></label>
   <label>Map <select id="map"><option value="courtyard">Courtyard</option><option value="blockhouse">Blockhouse</option><option value="crown">The Crown</option><option value="lanes">Three Lanes (1v1)</option><option value="high">High Ground (1v1)</option><option value="random">Random each match</option></select></label>
@@ -131,6 +132,8 @@
   <label>Controller vibration <select id="rumble"><option value="1">On</option><option value="0">Off</option></select></label>
   <label>Controller up/down <select id="invert"><option value="0">Normal</option><option value="1">Inverted</option></select></label>
   <label>Field of view <input type="range" id="fov" min="80" max="120" step="1"><span></span></label>
+  <label>Surfaces <select id="detail"><option value="0">Plain (fastest)</option><option value="1">Textured</option></select></label>
+  <button class="alt" id="speedTest">Speed test: how fast can this computer go?</button><div class="keys" id="speedOut" aria-live="polite"></div>
   <label>Render scale <input type="range" id="scale" min="0.5" max="1" step="0.05"><span></span></label>
   <label>Volume <input type="range" id="vol" min="0" max="1" step="0.05"><span></span></label>
   <button class="alt" id="full">Toggle fullscreen (stops Ctrl+W closing the tab)</button>

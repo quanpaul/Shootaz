@@ -17,7 +17,7 @@ let attacker = -1;       // who hurt you last, for the direction marker
 let bots: Bot[] = [];
 const view = createView(canvas);
 
-const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, scale: 1, vol: 0.6, padSens: 1, assist: 1, rumble: 1, invert: 0, showAll: 0 };
+const settings: Record<string, number> = { sens: 1.2, adsSens: 0.85, fov: 103, scale: 1, vol: 0.6, padSens: 1, assist: 1, rumble: 1, invert: 0, showAll: 0, detail: 0 };
 Object.assign(settings, { hitFx: 0, soundSet: 0 });
 const choices: Record<string, string> = { mode: 'match', skill: 'normal', bots: '4', map: 'courtyard', limit: '0' };
 try { Object.assign(choices, JSON.parse(localStorage.getItem('shootaz-match') ?? '{}')); } catch { /* storage unavailable */ }
@@ -72,11 +72,12 @@ for (const key of Object.keys(choices)) {
     save(); newGame(); $('play').textContent = 'CLICK TO PLAY';
   };
 }
-for (const key of ['assist', 'rumble', 'invert']) {
+for (const key of ['assist', 'rumble', 'invert', 'detail']) {
   const el = $<HTMLSelectElement>(key);
   el.value = String(settings[key]);
-  el.onchange = () => { settings[key] = +el.value; save(); };
+  el.onchange = () => { settings[key] = +el.value; save(); if (key === 'detail') view.setDetail(!!settings.detail); };
 }
+view.setDetail(!!settings.detail);
 const hitFx = $<HTMLSelectElement>('hitFx');
 hitFx.append(...HITS.map((h, i) => new Option(h.name, String(i))));
 hitFx.value = String(settings.hitFx);
@@ -426,20 +427,24 @@ function hitSounds() {
 }
 
 const graph = $<HTMLCanvasElement>('graph').getContext('2d')!;
+let shownRate = 0;
 const times = new Float32Array(180);
-let ti = 0, hudT = 0;
+let ti = 0, hudT = 0, workMs = 0; // workMs: time our own code takes per frame
 function perf(ms: number) {
   times[ti++ % times.length] = ms;
   if ((hudT += ms) < 250) return;
   hudT = 0;
   const sorted = Array.from(times).filter(t => t > 0).sort((a, b) => a - b);
   const avg = sorted.reduce((a, b) => a + b, 0) / sorted.length;
+  shownRate = Math.round(1000 / avg);
   const worst = sorted[Math.floor(sorted.length * 0.99)];
-  $('fps').textContent = `${Math.round(1000 / avg)} FPS · ${avg.toFixed(1)} ms · worst ${worst.toFixed(1)} ms · ${view.info.render.calls} draws`;
+  // what the browser shows is limited by the screen, so also say how much of each frame is really used
+  const busy = Math.max(workMs, view.gpu());
+  $('fps').textContent = `${Math.round(1000 / avg)} FPS shown · worst ${worst.toFixed(1)} ms · using ${busy.toFixed(1)} of ${avg.toFixed(1)} ms · ${view.info.render.calls} draws`;
   graph.clearRect(0, 0, 180, 40);
   for (let i = 0; i < 180; i++) {
     const t = times[(ti + i) % 180];
-    graph.fillStyle = t > 10.5 ? '#ff5548' : '#5ee08a';
+    graph.fillStyle = t > avg * 1.5 + 1 ? '#ff5548' : '#5ee08a'; // red means a stutter compared with the frames around it
     graph.fillRect(i, 40 - Math.min(40, t * 2), 1, Math.min(40, t * 2));
   }
 }
@@ -482,7 +487,7 @@ try {
 } catch { /* no workers here: the match simply waits while the tab is hidden */ }
 function loop(now: number) {
   requestAnimationFrame(loop);
-  const ms = now - last; last = now;
+  const began = performance.now(), ms = now - last; last = now;
   const dt = Math.min(0.1, Math.max(0, ms / 1000));
   perf(ms);
 
@@ -563,6 +568,19 @@ function loop(now: number) {
     $('speed').textContent = `${speed.toFixed(1)} m/s`;
   }
   if (shopOpen) shop.update(world, s, label('shop'));
+  workMs += (performance.now() - began - workMs) * 0.05;
 }
+$('speedTest').onclick = () => {
+  const shown = shownRate, out = $('speedOut'), size = $<HTMLCanvasElement>('game');
+  out.textContent = 'Testing for 4 seconds. The screen will freeze…';
+  setTimeout(() => {
+    const run = (detail: boolean) => { view.setDetail(detail); return view.speedTest(world, settings.fov, eyeHeight(meNow()), 1800); };
+    const plain = run(false), rich = run(true);
+    view.setDetail(!!settings.detail);
+    last = performance.now(); times.fill(0);
+    const say = (r: { average: number; slow: number }) => `${Math.round(1000 / r.average)} FPS (${r.average.toFixed(1)} ms, slowest ${r.slow.toFixed(1)} ms)`;
+    out.textContent = `Plain surfaces: ${say(plain)}\nTextured surfaces: ${say(rich)}\nShown on your screen: ${shown} FPS\nTested at ${size.width} × ${size.height}, ${world.map.name}`;
+  }, 60);
+};
 drawNet();
 requestAnimationFrame(loop);
