@@ -119,6 +119,7 @@ Branches (opener, two mids, showpiece). A mid or showpiece needs only the opener
 - Bots don't use the grapple, impulse, swap, knife, wall or bounce pad.
 
 ## Character models
+- **Save point, keep:** the owner wants to be able to go back to these models. Commit `583d006` has all three characters at High, Medium and Low as in Prototype 15 (`src/bodies/*.bin`, `src/robot.js`). Restore with `git checkout 583d006 -- src/bodies src/robot.js design/sculpt.js`. The comparison page's code is in commit `129d75f` (`design/bodies.js`, `design/models-page.html`), and the page itself is the owner's artifact "Shootaz character models": https://claude.ai/artifact/6EYAvdcwZxjrAkt2RYKWNB
 - Double jump is a knees-up full spin with the head kept still, so aiming at it stays fair. Wall jump plants both feet on the wall (`tricks` in `view.ts`; `tuck` and `kick` in `characters.ts`).
 - `src/characters.ts` loads and moves them. One skinned mesh and one draw call each, 15 shared bones (`src/rig.js`), no animation files: every pose (run in any direction, crouch, slide, jump, lean, aim, fall) is computed from position, speed and aim. The head is always drawn where head shots count.
 - Human and alien are sculpted by `design/sculpt.js` and saved to `src/bodies/*.bin` with `npm run bodies`. The robot is built in the browser by `src/robot.js`.
